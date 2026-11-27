@@ -710,6 +710,11 @@ DEFAULT_PRINT_SETTINGS = {
     "sig_margin_left_px": 0,
     "sig_margin_right_px": 0,
     "sig_img_height_px": 60,
+    "show_mlt_signature": 0,
+    "show_mlt_details": 0,
+    "mlt_name": "",
+    "mlt_designation": "Medical Laboratory Technologist (MLT)",
+    "mlt_reg_no": "",
 }
 
 
@@ -732,7 +737,8 @@ def get_print_settings() -> dict:
                    show_printed_on,
                    fia_margin_top_px, fia_margin_bottom_px, fia_margin_left_px, fia_margin_right_px,
                    category_note_font_size,
-                   sig_margin_top_px, sig_margin_bottom_px, sig_margin_left_px, sig_margin_right_px, sig_img_height_px
+                   sig_margin_top_px, sig_margin_bottom_px, sig_margin_left_px, sig_margin_right_px, sig_img_height_px,
+                   show_mlt_signature, show_mlt_details, mlt_name, mlt_designation, mlt_reg_no
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -1265,6 +1271,7 @@ _SHELL_NAV = [
     ]),
     ("Admin", [
         ("users", "Manage Users", "fa-user-gear", "/manage-users", "manage_users", "can_manage_users"),
+        ("maintenance", "Maintenance", "fa-screwdriver-wrench", "/maintenance", "__super_admin__", None),
     ]),
 ]
 
@@ -1283,6 +1290,7 @@ _SHELL_MATCH = [
     ("centers", ("/manage-centers",)),
     ("print", ("/print-settings",)),
     ("users", ("/manage-users", "/edit-user")),
+    ("maintenance", ("/maintenance",)),
     ("dashboard", ("/dashboard",)),
 ]
 
@@ -1540,6 +1548,8 @@ def _shell_can(user: dict, perm, flag) -> bool:
     still happens inside every route - hiding a link is never security."""
     if perm is None and flag is None:
         return True
+    if perm == "__super_admin__":
+        return is_super_admin(user)   # primary admin account only
     if is_super_admin(user):
         return True
     if (user.get("role") or "").strip().lower() in FULL_ACCESS_ROLES:
@@ -1587,6 +1597,8 @@ def _shell_header_html(user: dict) -> str:
         menu_links += '<a href="/manage-users"><i class="fa-solid fa-user-gear"></i> Manage Users</a>'
     if _shell_can(user, "print_settings", None):
         menu_links += '<a href="/print-settings"><i class="fa-solid fa-sliders"></i> Print Settings</a>'
+    if is_super_admin(user):
+        menu_links += '<a href="/maintenance"><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance</a>'
     menu_links += '<a href="/logout"><i class="fa-solid fa-right-from-bracket"></i> Logout</a>'
 
     return f"""<header class="ms-header">
@@ -1594,7 +1606,7 @@ def _shell_header_html(user: dict) -> str:
     <button class="ms-burger" id="msBurger" type="button" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
     <a href="/dashboard" class="ms-brandlink">
       <div class="ms-logo"><i class="fa-solid fa-flask-vial"></i></div>
-      <div class="ms-brandtxt"><h1>PRIME MEDICAL LABORATORY</h1><p>Patient &amp; Laboratory Report Management System</p></div>
+      <div class="ms-brandtxt"><h1>KOLONNA LABORATORY</h1><p>Patient &amp; Laboratory Report Management System</p></div>
     </a>
   </div>
   <div class="ms-hright">
@@ -1703,7 +1715,7 @@ def wrap_page_in_shell(page_html: str, user: dict, path: str, query: str):
         # title bar. Routes used different title formats and capitalization,
         # which caused the laboratory brand to appear beside the page heading.
         page_title = re.sub(r"^Lab System\s*[-|:]\s*", "", page_title, flags=re.I)
-        _lab_brand = r"PRIME\s+MEDICAL\s+LABORATORY"
+        _lab_brand = r"KOLONNA\s+LABORATORY"
         page_title = re.sub(rf"^\s*{_lab_brand}\s*[-|:–—]\s*", "", page_title, flags=re.I)
         page_title = re.sub(rf"\s*[-|:–—]\s*{_lab_brand}\s*$", "", page_title, flags=re.I)
         page_title = re.sub(rf"\s*[|•]\s*{_lab_brand}\s*$", "", page_title, flags=re.I)
@@ -1876,7 +1888,7 @@ def login_page(error: str = ""):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PRIME MEDICAL LABORATORY - Login</title>
+<title>KOLONNA LABORATORY - Login</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <script>
   (function () { try { var t = localStorage.getItem('lab_theme'); if (t && t !== 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
@@ -1920,8 +1932,8 @@ def login_page(error: str = ""):
 <body>
   <div class="login-card">
     <div class="card-top">
-      <img src="/logo.png" alt="Prime Medical Laboratory Logo" class="login-logo">
-      <h2>PRIME MEDICAL LABORATORY</h2>
+      <img src="/logo.png" alt="Kolonna Laboratory Logo" class="login-logo">
+      <h2>KOLONNA LABORATORY</h2>
       <p>Patient &amp; Laboratory Report Management System</p>
     </div>
     <div class="card-body">
@@ -2976,6 +2988,19 @@ def init_db():
         conn.commit()
     except sqlite3.OperationalError:
         pass
+    # MLT signature / details visibility + editable name, designation, reg no.
+    for _col_sql in (
+        "ALTER TABLE system_print_settings ADD COLUMN show_mlt_signature INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN show_mlt_details INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN mlt_name TEXT DEFAULT ''",
+        "ALTER TABLE system_print_settings ADD COLUMN mlt_designation TEXT DEFAULT 'Medical Laboratory Technologist (MLT)'",
+        "ALTER TABLE system_print_settings ADD COLUMN mlt_reg_no TEXT DEFAULT ''",
+    ):
+        try:
+            cursor.execute(_col_sql)
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
 
     try:
         cursor.execute("ALTER TABLE tests ADD COLUMN show_fia_graph INTEGER DEFAULT 0")
@@ -4535,7 +4560,7 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
                         <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-muted);">{date_line}</p>
                     </div>
                     <div>
-                        <span style="font-size: 12px; font-weight: bold; color: var(--text-muted);">PRIME MEDICAL LABORATORY</span>
+                        <span style="font-size: 12px; font-weight: bold; color: var(--text-muted);">KOLONNA LABORATORY</span>
                     </div>
                 </div>
 
@@ -5450,7 +5475,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
     </head>
     <body>
         <div class="reg-wrap">
-        <aside class="reg-side reg-left"><div class="rs-brand">PRIME<small>MEDICAL LABORATORY</small></div><div class="rs-stat"><b id="rsCount">0</b><span>Registered today</span></div><div class="rs-stat"><b>#{next_id}</b><span>Next Ref No</span></div><div class="rs-tip"><b>Quick tips</b><ul><li>Type the phone number first - returning patients auto-fill.</li><li>Tick a package to add all its tests.</li><li>After saving, use Go to Billing to take the payment.</li></ul></div></aside>
+        <aside class="reg-side reg-left"><div class="rs-brand">KOLONNA<small>LABORATORY</small></div><div class="rs-stat"><b id="rsCount">0</b><span>Registered today</span></div><div class="rs-stat"><b>#{next_id}</b><span>Next Ref No</span></div><div class="rs-tip"><b>Quick tips</b><ul><li>Type the phone number first - returning patients auto-fill.</li><li>Tick a package to add all its tests.</li><li>After saving, use Go to Billing to take the payment.</li></ul></div></aside>
         <div class="form-card">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
             <h2>
@@ -10008,9 +10033,9 @@ def cancel_invoice(invoice_id: int, request: Request):
 # =============================================================
 _BILLING_READY = False
 _BILLING_METHODS = ("Cash", "Card", "Bank Transfer")
-_BILLING_LAB_NAME = "PRIME"
-_BILLING_PREFIX = "PRI"   # bill number prefix, e.g. MED-0012 (lab 2 uses PRI)
-_BILLING_LAB_SUB = "MEDICAL LABORATORY"
+_BILLING_LAB_NAME = "KOLONNA"
+_BILLING_PREFIX = "KOL"   # bill number prefix, e.g. KOL-0012
+_BILLING_LAB_SUB = "LABORATORY"
 
 
 def _ensure_billing_tables(cursor):
@@ -12087,7 +12112,7 @@ def _report_pdf_response(patient_id: int, test_id: int, request: Request,
     except Exception as exc:
         return HTMLResponse(content=f"<h3>Unable to generate PDF: {html.escape(str(exc))}</h3>", status_code=500)
 
-    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", f"PRIME_{patient_id}_{test_id}").strip("_") or "PRIME_REPORT"
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", f"KOLONNA_{patient_id}_{test_id}").strip("_") or "KOLONNA_REPORT"
     headers = {"Content-Disposition": f'attachment; filename="{safe_name}.pdf"'}
     headers.update(extra_headers)
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
@@ -12353,7 +12378,7 @@ def public_report_bundle(bundle_token: str, request: Request):
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Your Reports - Prime Medical Laboratory</title>
+<title>Your Reports - Kolonna Laboratory</title>
 <style>
 body{{font-family:Arial,sans-serif;background:#e9eef7;color:#1b2559;margin:0;padding:14px 8px 30px;}}
 .wrap{{max-width:794px;margin:0 auto;}}
@@ -12368,7 +12393,7 @@ body{{font-family:Arial,sans-serif;background:#e9eef7;color:#1b2559;margin:0;pad
 .rep-dl a{{display:inline-block;background:#0f4c81;color:#fff;padding:11px 22px;border-radius:8px;text-decoration:none;font-weight:bold;font-size:14px;}}
 </style></head>
 <body><div class="wrap">
-<div class="top"><h2>PRIME MEDICAL LABORATORY</h2>
+<div class="top"><h2>KOLONNA LABORATORY</h2>
 <p>{('Reports for ' + who + ' &mdash; ') if who else ''}{len(cards)} report{'s' if len(cards) != 1 else ''}</p></div>
 {''.join(cards)}
 </div>
@@ -12550,11 +12575,11 @@ def whatsapp_share_report(patient_id: int, test_id: int, request: Request):
     greet = _wa_greeting(patient.get("title"), patient.get("name"))
     message = (
         f"{greet}\n\n"
-        f"Your test report from Prime Medical Laboratory is now ready.\n"
+        f"Your test report from Kolonna Laboratory is now ready.\n"
         f"You can view and download your report using this secure link:\n"
         f"🔗 {report_url}\n\n"
-        f"Thank you for choosing Prime Medical Laboratory.\n"
-        f"Best regards,\nPrime Medical Laboratory"
+        f"Thank you for choosing Kolonna Laboratory.\n"
+        f"Best regards,\nKolonna Laboratory"
     )
     phone = normalize_wa_phone(patient.get("phone") or patient.get("telephone") or patient.get("mobile"))
     wa_url = "https://api.whatsapp.com/send?" + (f"phone={phone}&" if phone else "") + f"text={quote(message)}"
@@ -12634,11 +12659,11 @@ def whatsapp_share_multi(patient_id: int, request: Request, tests: str = ""):
     plural = len(chosen) > 1
     message = (
         f"{greet}\n\n"
-        f"Your test {'reports' if plural else 'report'} from Prime Medical Laboratory {'are' if plural else 'is'} now ready.\n"
+        f"Your test {'reports' if plural else 'report'} from Kolonna Laboratory {'are' if plural else 'is'} now ready.\n"
         f"You can view and download {'all your reports' if plural else 'your report'} using this single secure link:\n"
         f"\U0001F517 {all_url}\n\n"
-        f"Thank you for choosing Prime Medical Laboratory.\n"
-        f"Best regards,\nPrime Medical Laboratory"
+        f"Thank you for choosing Kolonna Laboratory.\n"
+        f"Best regards,\nKolonna Laboratory"
     )
     phone = normalize_wa_phone(patient.get("phone") or patient.get("telephone") or patient.get("mobile"))
     wa_url = "https://api.whatsapp.com/send?" + (f"phone={phone}&" if phone else "") + f"text={quote(message)}"
@@ -12707,7 +12732,7 @@ def share_reports_page(request: Request, q: str = ""):
         share_url = f"{base_url}/shared-report/{token}"
         wa_message = (
             f"Hello {p_name},\n"
-            f"Your test report from Prime Medical Laboratory is now ready.\n"
+            f"Your test report from Kolonna Laboratory is now ready.\n"
             f"You can view and download your report in PDF or Image format using this secure link:\n"
             f"🔗 {share_url}\n\n"
             f"Thank you!"
@@ -13067,6 +13092,31 @@ def print_settings_page(request: Request, saved: int = 0):
                         <label for="show_printed_on" style="margin:0; font-size:14px;">Show “Printed on” date/time on reports</label>
                     </div>
                     <div class="toggle-row">
+                        <input type="checkbox" id="show_mlt_signature" name="show_mlt_signature" value="1" {"checked" if s.get('show_mlt_signature', 0) else ""} style="width:18px; height:18px;">
+                        <label for="show_mlt_signature" style="margin:0; font-size:14px;">Show MLT signature image on reports</label>
+                    </div>
+                    <div class="toggle-row">
+                        <input type="checkbox" id="show_mlt_details" name="show_mlt_details" value="1" {"checked" if s.get('show_mlt_details', 0) else ""} style="width:18px; height:18px;">
+                        <label for="show_mlt_details" style="margin:0; font-size:14px;">Show MLT name, designation &amp; registration no. on reports</label>
+                    </div>
+                    <div class="field-row">
+                        <div class="field">
+                            <label>MLT Name</label>
+                            <input type="text" name="mlt_name" maxlength="80" value="{html.escape(str(s.get('mlt_name') or ''), quote=True)}">
+                        </div>
+                        <div class="field">
+                            <label>MLT Designation</label>
+                            <input type="text" name="mlt_designation" maxlength="80" value="{html.escape(str(s.get('mlt_designation') or ''), quote=True)}">
+                        </div>
+                    </div>
+                    <div class="field-row">
+                        <div class="field">
+                            <label>Registration No (e.g. SLMC No 1234)</label>
+                            <input type="text" name="mlt_reg_no" maxlength="60" value="{html.escape(str(s.get('mlt_reg_no') or ''), quote=True)}">
+                        </div>
+                        <div class="field"></div>
+                    </div>
+                    <div class="toggle-row">
                         <input type="checkbox" id="default_letterhead" name="default_letterhead" value="1" {"checked" if s['default_letterhead'] else ""} style="width:18px; height:18px;">
                         <label for="default_letterhead" style="margin:0; font-size:14px;">Show digital letterhead by default when opening a report</label>
                     </div>
@@ -13184,6 +13234,11 @@ async def print_settings_save(request: Request):
     sig_margin_left_px = int(_clamp(form_data.get("sig_margin_left_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_left_px"]))
     sig_margin_right_px = int(_clamp(form_data.get("sig_margin_right_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_right_px"]))
     sig_img_height_px = int(_clamp(form_data.get("sig_img_height_px"), 20, 200, DEFAULT_PRINT_SETTINGS["sig_img_height_px"]))
+    show_mlt_signature = 1 if form_data.get("show_mlt_signature") else 0
+    show_mlt_details = 1 if form_data.get("show_mlt_details") else 0
+    mlt_name = str(form_data.get("mlt_name") or "").strip()[:80]
+    mlt_designation = str(form_data.get("mlt_designation") or "").strip()[:80]
+    mlt_reg_no = str(form_data.get("mlt_reg_no") or "").strip()[:60]
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -13196,6 +13251,7 @@ async def print_settings_save(request: Request):
             fia_margin_top_px = ?, fia_margin_bottom_px = ?, fia_margin_left_px = ?, fia_margin_right_px = ?,
             category_note_font_size = ?,
             sig_margin_top_px = ?, sig_margin_bottom_px = ?, sig_margin_left_px = ?, sig_margin_right_px = ?, sig_img_height_px = ?,
+            show_mlt_signature = ?, show_mlt_details = ?, mlt_name = ?, mlt_designation = ?, mlt_reg_no = ?,
             updated_at = ?
         WHERE id = 1
     """, (row_padding_px, base_font_size_px, header_font_size_px, line_height,
@@ -13205,6 +13261,7 @@ async def print_settings_save(request: Request):
           fia_margin_top_px, fia_margin_bottom_px, fia_margin_left_px, fia_margin_right_px,
           category_note_font_size,
           sig_margin_top_px, sig_margin_bottom_px, sig_margin_left_px, sig_margin_right_px, sig_img_height_px,
+          show_mlt_signature, show_mlt_details, mlt_name, mlt_designation, mlt_reg_no,
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -13230,6 +13287,7 @@ def print_settings_reset(request: Request):
             fia_margin_top_px = ?, fia_margin_bottom_px = ?, fia_margin_left_px = ?, fia_margin_right_px = ?,
             category_note_font_size = ?,
             sig_margin_top_px = ?, sig_margin_bottom_px = ?, sig_margin_left_px = ?, sig_margin_right_px = ?, sig_img_height_px = ?,
+            show_mlt_signature = ?, show_mlt_details = ?,
             updated_at = ?
         WHERE id = 1
     """, (d["row_padding_px"], d["base_font_size_px"], d["header_font_size_px"],
@@ -13239,10 +13297,153 @@ def print_settings_reset(request: Request):
           d["fia_margin_top_px"], d["fia_margin_bottom_px"], d["fia_margin_left_px"], d["fia_margin_right_px"],
           d["category_note_font_size"],
           d["sig_margin_top_px"], d["sig_margin_bottom_px"], d["sig_margin_left_px"], d["sig_margin_right_px"], d["sig_img_height_px"],
+          d["show_mlt_signature"], d["show_mlt_details"],
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
     return RedirectResponse(url="/print-settings?saved=1", status_code=303)
+
+# -------------------------------------------------------------
+# MAINTENANCE (primary admin only)
+# -------------------------------------------------------------
+# Patient clean-up tools. Only the primary "admin" account (verified from the
+# SERVER-SIDE session, never from client cookies) can open or use this page;
+# every other user gets Access Denied and never sees the sidebar link.
+def _maintenance_admin_ok(request: Request) -> bool:
+    try:
+        return is_super_admin(_shell_user_from_request(request) or {})
+    except Exception:
+        return False
+
+
+_PATIENT_CHILD_DELETES = (
+    "DELETE FROM report_results WHERE report_id IN (SELECT id FROM reports WHERE patient_id = ?)",
+    "DELETE FROM results WHERE patient_id = ?",
+    "DELETE FROM reports WHERE patient_id = ?",
+    "DELETE FROM patient_parameter_results WHERE patient_id = ?",
+    "DELETE FROM patient_assigned_tests WHERE patient_id = ?",
+    "DELETE FROM share_links WHERE patient_id = ?",
+    "DELETE FROM report_qr_tokens WHERE patient_id = ?",
+    "DELETE FROM patient_report_bundle_tokens WHERE patient_id = ?",
+    "DELETE FROM bill_payments WHERE patient_id = ?",
+    "DELETE FROM bill_accounts WHERE patient_id = ?",
+)
+
+
+def _delete_patient_everywhere(cursor, patient_id: int) -> None:
+    """Remove a patient and every row that belongs to them. Tables that were
+    never created on this database (e.g. billing before first use) are skipped."""
+    for sql in _PATIENT_CHILD_DELETES:
+        try:
+            cursor.execute(sql, (patient_id,))
+        except Exception:
+            pass
+    cursor.execute("DELETE FROM patients WHERE id = ?", (patient_id,))
+
+
+@app.get("/maintenance", response_class=HTMLResponse)
+def maintenance_page(request: Request, q: str = Query(""), msg: str = Query("")):
+    if not _maintenance_admin_ok(request):
+        return render_locked_page("Maintenance")
+
+    q = (q or "").strip()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if q:
+        like = f"%{q}%"
+        pid = int(q) if q.isdigit() else -1
+        cursor.execute(
+            "SELECT id, title, name, phone, created_at FROM patients "
+            "WHERE id = ? OR name LIKE ? OR phone LIKE ? ORDER BY id DESC LIMIT 100",
+            (pid, like, like))
+    else:
+        cursor.execute("SELECT id, title, name, phone, created_at FROM patients ORDER BY id DESC LIMIT 100")
+    patients = cursor.fetchall()
+    conn.close()
+
+    rows = "".join(
+        f"""<tr>
+            <td><input type="checkbox" name="patient_ids" value="{int(p['id'])}"></td>
+            <td>#{int(p['id'])}</td>
+            <td>{html.escape(((p['title'] or '') + ' ' + (p['name'] or '')).strip())}</td>
+            <td>{html.escape(str(p['phone'] or '-'))}</td>
+            <td>{html.escape(str(p['created_at'] or '-'))}</td>
+        </tr>"""
+        for p in patients
+    ) or '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No patients found.</td></tr>'
+
+    banner = f'<div class="mt-msg">{html.escape(msg)}</div>' if msg else ""
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maintenance</title>
+<style>
+ .mt-wrap{{max-width:1000px;margin:24px auto;padding:0 16px;font-family:Segoe UI,Arial,sans-serif;}}
+ .mt-card{{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.06);}}
+ .mt-card h2{{margin:0 0 4px;color:#0f4c81;}}
+ .mt-warn{{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;font-size:13px;margin:12px 0;}}
+ .mt-msg{{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-weight:600;}}
+ .mt-search{{display:flex;gap:8px;margin:12px 0;}}
+ .mt-search input{{flex:1;padding:9px 12px;border:1px solid #cbd5e1;border-radius:8px;}}
+ .mt-btn{{background:#0f4c81;color:#fff;border:none;padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:600;}}
+ .mt-del{{background:#dc2626;}}
+ table.mt{{width:100%;border-collapse:collapse;font-size:14px;}}
+ table.mt th,table.mt td{{padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:left;}}
+ table.mt th{{background:#f1f5f9;}}
+ .mt-actions{{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;}}
+ .mt-actions input[type=text]{{padding:9px 12px;border:1px solid #cbd5e1;border-radius:8px;width:200px;}}
+</style></head><body>
+<div class="mt-wrap"><div class="mt-card">
+  <h2>Maintenance</h2>
+  <div style="color:#64748b;font-size:13px;">Administrator tools. Visible to the primary admin account only.</div>
+  {banner}
+  <h3 style="margin:18px 0 0;">Delete Patients</h3>
+  <div class="mt-warn"><b>Warning:</b> deleting a patient permanently removes their tests, results, reports,
+  share links and billing/payment records. This cannot be undone and the revenue figures will change.</div>
+  <form class="mt-search" method="get" action="/maintenance">
+    <input type="text" name="q" value="{html.escape(q, quote=True)}" placeholder="Search by name, phone or reference no">
+    <button class="mt-btn" type="submit">Search</button>
+  </form>
+  <form method="post" action="/maintenance/delete-patients" id="mtForm">
+    <table class="mt"><thead><tr>
+      <th><input type="checkbox" onclick="document.querySelectorAll('input[name=patient_ids]').forEach(function(c){{c.checked=this.checked}}.bind(this))"></th>
+      <th>Ref No</th><th>Patient</th><th>Phone</th><th>Registered</th></tr></thead>
+      <tbody>{rows}</tbody></table>
+    <div class="mt-actions">
+      <input type="text" name="confirm_text" placeholder='Type DELETE to confirm' autocomplete="off">
+      <button class="mt-btn mt-del" type="submit"
+        onclick="return confirm('Permanently delete the selected patients and ALL their data?');">Delete selected</button>
+      <span style="color:#64748b;font-size:12px;">Showing the latest 100 matches.</span>
+    </div>
+  </form>
+</div></div></body></html>"""
+
+
+@app.post("/maintenance/delete-patients")
+async def maintenance_delete_patients(request: Request):
+    if not _maintenance_admin_ok(request):
+        return render_locked_page("Maintenance")
+
+    form = await request.form()
+    if (form.get("confirm_text") or "").strip() != "DELETE":
+        return RedirectResponse(url="/maintenance?msg=" + quote("Type DELETE in the box to confirm. Nothing was deleted."), status_code=303)
+
+    ids = []
+    for v in form.getlist("patient_ids"):
+        try:
+            ids.append(int(v))
+        except (TypeError, ValueError):
+            pass
+    if not ids:
+        return RedirectResponse(url="/maintenance?msg=" + quote("No patients selected."), status_code=303)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    for pid in ids:
+        _delete_patient_everywhere(cursor, pid)
+    conn.commit()
+    conn.close()
+    return RedirectResponse(url="/maintenance?msg=" + quote(f"Deleted {len(ids)} patient(s)."), status_code=303)
+
 
 # -------------------------------------------------------------
 # PROFESSIONAL LAB REPORT VIEW (Letterhead Background, QR, Sig, Comment Box)
@@ -13667,6 +13868,25 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     reported_on = rep_parsed if rep_parsed else received_on
     printed_on = now_colombo().strftime("%d/%m/%Y %I:%M %p")
 
+    # MLT signature / details are optional (Print Layout Settings).
+    mlt_signature_html = ""
+    if print_settings.get("show_mlt_signature"):
+        mlt_signature_html = (
+            f'<img src="{signature_img_url}" alt="MLT Signature" class="sig-img-new" '
+            f'style="{sig_img_inline_style}" onerror="this.style.display=\'none\';">'
+        )
+    mlt_details_html = ""
+    if print_settings.get("show_mlt_details"):
+        _n = html.escape(str(print_settings.get("mlt_name") or "").strip())
+        _d = html.escape(str(print_settings.get("mlt_designation") or "").strip())
+        _r = html.escape(str(print_settings.get("mlt_reg_no") or "").strip())
+        if _n:
+            mlt_details_html += f'<b class="mlt-name">{_n}</b>'
+        if _d:
+            mlt_details_html += f'<span class="mlt-details" style="color: #222;">{_d}</span>'
+        if _r:
+            mlt_details_html += f'<span class="mlt-details" style="color: #444;">{_r}</span>'
+
     patient_age_days = patient_age_to_days(patient)
     patient_gender = normalize_patient_gender(patient.get("gender"))
 
@@ -14087,7 +14307,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     <!DOCTYPE html>
     <html>
     <head>
-        <title>PRIME MEDICAL LABORATORY - Lab Report - {patient_name}</title>
+        <title>KOLONNA LABORATORY - Lab Report - {patient_name}</title>
         <style>
             /* Print Layout Settings, admin-configurable at /print-settings.
                Every dynamic value in this stylesheet reads from these
@@ -14522,10 +14742,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                         {critical_html}
                     </div>
                     <div class="sig-wrapper-new">
-                        <img src="{signature_img_url}" alt="MLT Signature" class="sig-img-new" style="{sig_img_inline_style}" onerror="this.style.display='none';">
-                        <b class="mlt-name">W.C.M.A.Fernando</b>
-                        <span class="mlt-details" style="color: #222;">Medical Laboratory Technologist (MLT)</span>
-                        <span class="mlt-details" style="color: #444;">SLMC No 2866</span>
+                        {mlt_signature_html}
+                        {mlt_details_html}
                         {"<div class=\"printed-on-line\">Printed on: " + printed_on + "</div>" if print_settings.get("show_printed_on", 1) else ""}
                     </div>
                 </div>
@@ -15009,7 +15227,7 @@ def sales_analytics_page(
     <!DOCTYPE html>
     <html lang="en">
     <head>
-        <title>Sales & Financial Analytics - PRIME MEDICAL LABORATORY</title>
+        <title>Sales & Financial Analytics - KOLONNA LABORATORY</title>
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
         <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
         <style>
@@ -15115,7 +15333,7 @@ def sales_analytics_page(
                         <h3 style="margin:0; font-size:17px;">{table_title}</h3>
                         <p style="margin:4px 0 0 0; font-size:12px; color: var(--text-muted);">Date Range: {label_start} to {label_end}</p>
                     </div>
-                    <span style="font-size:12px; font-weight:bold; color: var(--text-muted);">PRIME MEDICAL LABORATORY</span>
+                    <span style="font-size:12px; font-weight:bold; color: var(--text-muted);">KOLONNA LABORATORY</span>
                 </div>
 
                 <table id="exportTable">
@@ -15389,7 +15607,7 @@ def whatsapp_marketing_page(request: Request, q: str = ""):
                     <button type="button" class="tpl-btn" onclick="applyTemplate('offer')"><i class="fa-solid fa-tag"></i> Special Offer / Checkup</button>
                 </div>
 
-                <textarea id="mkt-msg" placeholder="Type your message here... Use {{name}} to insert the patient's name.">Dear {{name}},\n\n\n\nThank you for choosing Prime Medical Laboratory.\n— Prime Medical Laboratory</textarea>
+                <textarea id="mkt-msg" placeholder="Type your message here... Use {{name}} to insert the patient's name.">Dear {{name}},\n\n\n\nThank you for choosing Kolonna Laboratory.\n— Kolonna Laboratory</textarea>
                 <div style="margin:10px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                     <input type="hidden" id="mkt-image-url" value="">
                     <label style="background:#f1f5f9; border:1px dashed #94a3b8; padding:8px 14px; border-radius:8px; cursor:pointer; font-size:13px; font-weight:600; color:#475569;">
@@ -15457,12 +15675,12 @@ def whatsapp_marketing_page(request: Request, q: str = ""):
         </div>
         <script>
         var TEMPLATES = {{
-            newyear: "Happy Sinhala & Tamil New Year! {{name}}\\n\\nFrom all of us at Prime Medical Laboratory. Wishing you and your family a prosperous year ahead. For all your health checkups, visit us or call.\\n\\nThank you!",
-            vesak: "Vesak Greetings! {{name}}\\n\\nMay the blessings of Vesak bring you peace, good health and happiness.\\n— Prime Medical Laboratory",
-            christmas: "Merry Christmas! {{name}}\\n\\nWishing you joy, peace and good health this festive season.\\n— Prime Medical Laboratory",
-            deepavali: "Happy Deepavali! {{name}}\\n\\nWishing you and your family a festival of lights filled with joy and good health.\\n— Prime Medical Laboratory",
-            eid: "Eid Mubarak! {{name}}\\n\\nWishing you and your family a blessed Eid filled with joy and good health.\\n— Prime Medical Laboratory",
-            offer: "Special Health Checkup Offer! {{name}}\\n\\nPrime Medical Laboratory is offering a special discount on full body checkup packages this month. Visit us or call to book your appointment.\\n\\nThank you!"
+            newyear: "Happy Sinhala & Tamil New Year! {{name}}\\n\\nFrom all of us at Kolonna Laboratory. Wishing you and your family a prosperous year ahead. For all your health checkups, visit us or call.\\n\\nThank you!",
+            vesak: "Vesak Greetings! {{name}}\\n\\nMay the blessings of Vesak bring you peace, good health and happiness.\\n— Kolonna Laboratory",
+            christmas: "Merry Christmas! {{name}}\\n\\nWishing you joy, peace and good health this festive season.\\n— Kolonna Laboratory",
+            deepavali: "Happy Deepavali! {{name}}\\n\\nWishing you and your family a festival of lights filled with joy and good health.\\n— Kolonna Laboratory",
+            eid: "Eid Mubarak! {{name}}\\n\\nWishing you and your family a blessed Eid filled with joy and good health.\\n— Kolonna Laboratory",
+            offer: "Special Health Checkup Offer! {{name}}\\n\\nKolonna Laboratory is offering a special discount on full body checkup packages this month. Visit us or call to book your appointment.\\n\\nThank you!"
         }};
         function applyTemplate(k){{ document.getElementById('mkt-msg').value = TEMPLATES[k] || ''; }}
         function updateCount(){{ document.getElementById('mkt-count').textContent = document.querySelectorAll('.mkt-pick:checked').length; }}
