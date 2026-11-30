@@ -715,6 +715,18 @@ DEFAULT_PRINT_SETTINGS = {
     "mlt_name": "",
     "mlt_designation": "Medical Laboratory Technologist (MLT)",
     "mlt_reg_no": "",
+    # Test Category description / notes box on the report
+    "note_show": 1,
+    "note_margin_top_px": 10,
+    "note_margin_bottom_px": 0,
+    "note_margin_left_px": 0,
+    "note_margin_right_px": 0,
+    "note_padding_px": 0,
+    "note_line_height": 1.4,
+    "note_text_align": "left",
+    "note_bold": 0,
+    "note_border": 0,
+    "note_table_cell_padding_px": 3,
 }
 
 
@@ -738,7 +750,9 @@ def get_print_settings() -> dict:
                    fia_margin_top_px, fia_margin_bottom_px, fia_margin_left_px, fia_margin_right_px,
                    category_note_font_size,
                    sig_margin_top_px, sig_margin_bottom_px, sig_margin_left_px, sig_margin_right_px, sig_img_height_px,
-                   show_mlt_signature, show_mlt_details, mlt_name, mlt_designation, mlt_reg_no
+                   show_mlt_signature, show_mlt_details, mlt_name, mlt_designation, mlt_reg_no,
+                   note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
+                   note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -2995,6 +3009,26 @@ def init_db():
         "ALTER TABLE system_print_settings ADD COLUMN mlt_name TEXT DEFAULT ''",
         "ALTER TABLE system_print_settings ADD COLUMN mlt_designation TEXT DEFAULT 'Medical Laboratory Technologist (MLT)'",
         "ALTER TABLE system_print_settings ADD COLUMN mlt_reg_no TEXT DEFAULT ''",
+    ):
+        try:
+            cursor.execute(_col_sql)
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
+    # Description / notes box settings.
+    for _col_sql in (
+        "ALTER TABLE system_print_settings ADD COLUMN note_show INTEGER DEFAULT 1",
+        "ALTER TABLE system_print_settings ADD COLUMN note_margin_top_px INTEGER DEFAULT 10",
+        "ALTER TABLE system_print_settings ADD COLUMN note_margin_bottom_px INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_margin_left_px INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_margin_right_px INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_padding_px INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_line_height REAL DEFAULT 1.4",
+        "ALTER TABLE system_print_settings ADD COLUMN note_text_align TEXT DEFAULT 'left'",
+        "ALTER TABLE system_print_settings ADD COLUMN note_bold INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_border INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN note_table_cell_padding_px INTEGER DEFAULT 3",
     ):
         try:
             cursor.execute(_col_sql)
@@ -13031,6 +13065,13 @@ def _ps_text(s, name, label, maxlen):
          html.escape(str(DEFAULT_PRINT_SETTINGS[name]), quote=True))
 
 
+def _ps_select(s, name, label, options):
+    cur = str(s.get(name, DEFAULT_PRINT_SETTINGS[name]))
+    opts = "".join('<option value="%s"%s>%s</option>' % (v, " selected" if v == cur else "", t) for v, t in options)
+    return ('<div class="fld"><label for="f_%s">%s</label><select id="f_%s" name="%s" data-default="%s" data-ps="1">%s</select></div>'
+            % (name, label, name, name, DEFAULT_PRINT_SETTINGS[name], opts))
+
+
 def _ps_toggle(s, name, label, icon):
     on = "checked" if s.get(name, DEFAULT_PRINT_SETTINGS[name]) else ""
     return (
@@ -13055,8 +13096,20 @@ def _render_print_settings_page(s, success_banner):
          F("row_padding_px", "Row Padding (px)", "Vertical space in each result row", 0, 15, 1) +
          F("line_height", "Line Height", "Space between wrapped lines", 1.0, 2.0, 0.05) +
          F("base_font_size_px", "Base Font Size (px)", "Parameter and result text", 7, 16, 1) +
-         F("header_font_size_px", "Header Font Size (px)", "Investigation / Result / Unit headings", 7, 16, 1) +
-         F("category_note_font_size", "Notes Font Size (px)", "Category notes and interpretation text", 6, 20, 1))
+         F("header_font_size_px", "Header Font Size (px)", "Investigation / Result / Unit headings", 7, 16, 1))
+    card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
+         _ps_toggle(s, "note_show", "Show description box on report", "fa-eye") +
+         F("category_note_font_size", "Font Size (px)", "Text and table text inside the box", 6, 20, 1) +
+         F("note_line_height", "Line Height", "Space between lines in the box", 1.0, 2.0, 0.05) +
+         _ps_select(s, "note_text_align", "Text Alignment", (("left", "Left"), ("center", "Center"), ("right", "Right"), ("justify", "Justify"))) +
+         F("note_margin_top_px", "Margin Top (px)", "Gap between results and the box", -30, 60, 1) +
+         F("note_margin_bottom_px", "Margin Bottom (px)", "Gap below the box", -30, 60, 1) +
+         F("note_margin_left_px", "Margin Left (px)", "Indent from the left", -30, 60, 1) +
+         F("note_margin_right_px", "Margin Right (px)", "Indent from the right", -30, 60, 1) +
+         F("note_padding_px", "Inner Padding (px)", "Space inside the box edge", 0, 20, 1) +
+         F("note_table_cell_padding_px", "Table Cell Padding (px)", "For tables typed inside the description", 0, 10, 1) +
+         _ps_toggle(s, "note_bold", "Bold text", "fa-bold") +
+         _ps_toggle(s, "note_border", "Draw a border around the box", "fa-border-all"))
     card("fa-id-card", "Patient Box &amp; Page", "Patient details, margins, footer space",
          F("patient_box_font_size_px", "Patient Box Font (px)", "Name, age, reference no", 7, 16, 1) +
          F("patient_box_padding_px", "Patient Box Padding (px)", "Vertical space inside the box", 0, 15, 1) +
@@ -13134,6 +13187,8 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
 .fld input{width:100%;padding:9px 11px;border:1px solid #c5d1e3;border-radius:10px;font-size:14px;background:#fbfdff;color:#0f172a;
  box-shadow:inset 0 2px 4px rgba(15,23,42,.08);outline:none;font-family:inherit;}
 .fld input:focus{border-color:#2563eb;box-shadow:inset 0 2px 4px rgba(15,23,42,.06),0 0 0 3px rgba(37,99,235,.18);}
+.fld select{width:100%;padding:9px 11px;border:1px solid #c5d1e3;border-radius:10px;font-size:14px;background:#fbfdff;box-shadow:inset 0 2px 4px rgba(15,23,42,.08);font-family:inherit;}
+.fld select.chg{border-left:4px solid #f59e0b;}
 .fld input.bad{border-color:#ef4444;background:#fff5f5;}
 .fld input.chg{border-left:4px solid #f59e0b;}
 .hint{display:block;font-size:11px;color:#94a3b8;margin-top:3px;}
@@ -13161,6 +13216,9 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
 #sheet .pt div{padding:2px 4px;}
 #sheet table{border-collapse:collapse;width:100%;}
 #sheet th{border-top:1px solid #000;border-bottom:1px solid #000;text-align:left;}
+#sheet #pv_note{font-size:6px;margin-top:5px;}
+#sheet #pv_nt{border:1px solid #666;margin:3px 0;}
+#sheet #pv_nt td{border:1px solid #666;padding:3px 6px;}
 #sheet .end{text-align:center;font-size:7px;font-weight:700;margin:5px 0;letter-spacing:.7px;}
 #sheet .ft{margin-top:auto;}
 #sheet .bs{display:flex;justify-content:space-between;align-items:flex-end;}
@@ -13223,6 +13281,8 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
         <tr><td>TG / HDL Ratio</td><td>3.0</td><td>ratio</td><td>&lt; 2.0</td></tr>
        </tbody>
       </table>
+      <div id="pv_note"><b>Interpretation:</b> Sample description text typed in the Test Category notes box, shown under the results on the report.
+       <table id="pv_nt"><tr><td>Desirable</td><td>&lt; 200</td></tr><tr><td>High</td><td>&ge; 240</td></tr></table></div>
       <div class="fia" id="pv_fia">FIA graph box</div>
       <div class="end">*** END OF REPORT ***</div>
       <div class="ft" id="pv_ft">
@@ -13283,6 +13343,13 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
   nm.style.fontSize=(num('mlt_signature_font_size_px')*K)+'px';ds.style.fontSize=(num('mlt_details_font_size_px')*K)+'px';
   nm.textContent=show?(el('mlt_name').value||'MLT Name'):' ';
   ds.textContent=show?((el('mlt_designation').value||'')+' '+(el('mlt_reg_no').value||'')):' ';
+  var nt=document.getElementById('pv_note'),ntb=document.getElementById('pv_nt');
+  nt.style.display=on('note_show')?'block':'none';
+  nt.style.fontSize=(num('category_note_font_size')*K)+'px';nt.style.lineHeight=num('note_line_height');
+  nt.style.textAlign=el('note_text_align').value;nt.style.fontWeight=on('note_bold')?'700':'400';
+  nt.style.margin=(num('note_margin_top_px')*K)+'px '+(num('note_margin_right_px')*K)+'px '+(num('note_margin_bottom_px')*K)+'px '+(num('note_margin_left_px')*K)+'px';
+  nt.style.padding=(num('note_padding_px')*K)+'px';nt.style.border=on('note_border')?'1px solid #666':'0';
+  [].forEach.call(ntb.querySelectorAll('td'),function(c){c.style.padding=(num('note_table_cell_padding_px')*K)+'px 3px';});
   var fia=document.getElementById('pv_fia');
   fia.style.margin=(4+num('fia_margin_top_px')*K)+'px '+(num('fia_margin_right_px')*K)+'px '+(num('fia_margin_bottom_px')*K)+'px '+(num('fia_margin_left_px')*K)+'px';
   var po=document.getElementById('pv_po');po.style.display=on('show_printed_on')?'block':'none';po.style.fontSize=(8.5*K)+'px';
@@ -13365,6 +13432,20 @@ async def print_settings_save(request: Request):
     mlt_name = str(form_data.get("mlt_name") or "").strip()[:80]
     mlt_designation = str(form_data.get("mlt_designation") or "").strip()[:80]
     mlt_reg_no = str(form_data.get("mlt_reg_no") or "").strip()[:60]
+    D = DEFAULT_PRINT_SETTINGS
+    note_show = 1 if form_data.get("note_show") else 0
+    note_margin_top_px = int(_clamp(form_data.get("note_margin_top_px"), -30, 60, D["note_margin_top_px"]))
+    note_margin_bottom_px = int(_clamp(form_data.get("note_margin_bottom_px"), -30, 60, D["note_margin_bottom_px"]))
+    note_margin_left_px = int(_clamp(form_data.get("note_margin_left_px"), -30, 60, D["note_margin_left_px"]))
+    note_margin_right_px = int(_clamp(form_data.get("note_margin_right_px"), -30, 60, D["note_margin_right_px"]))
+    note_padding_px = int(_clamp(form_data.get("note_padding_px"), 0, 20, D["note_padding_px"]))
+    note_line_height = _clamp(form_data.get("note_line_height"), 1.0, 2.0, D["note_line_height"])
+    note_text_align = str(form_data.get("note_text_align") or "left").lower()
+    if note_text_align not in ("left", "center", "right", "justify"):
+        note_text_align = "left"
+    note_bold = 1 if form_data.get("note_bold") else 0
+    note_border = 1 if form_data.get("note_border") else 0
+    note_table_cell_padding_px = int(_clamp(form_data.get("note_table_cell_padding_px"), 0, 10, D["note_table_cell_padding_px"]))
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -13378,6 +13459,8 @@ async def print_settings_save(request: Request):
             category_note_font_size = ?,
             sig_margin_top_px = ?, sig_margin_bottom_px = ?, sig_margin_left_px = ?, sig_margin_right_px = ?, sig_img_height_px = ?,
             show_mlt_signature = ?, show_mlt_details = ?, mlt_name = ?, mlt_designation = ?, mlt_reg_no = ?,
+            note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
+            note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             updated_at = ?
         WHERE id = 1
     """, (row_padding_px, base_font_size_px, header_font_size_px, line_height,
@@ -13388,6 +13471,8 @@ async def print_settings_save(request: Request):
           category_note_font_size,
           sig_margin_top_px, sig_margin_bottom_px, sig_margin_left_px, sig_margin_right_px, sig_img_height_px,
           show_mlt_signature, show_mlt_details, mlt_name, mlt_designation, mlt_reg_no,
+          note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
+          note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -13414,6 +13499,8 @@ def print_settings_reset(request: Request):
             category_note_font_size = ?,
             sig_margin_top_px = ?, sig_margin_bottom_px = ?, sig_margin_left_px = ?, sig_margin_right_px = ?, sig_img_height_px = ?,
             show_mlt_signature = ?, show_mlt_details = ?,
+            note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
+            note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             updated_at = ?
         WHERE id = 1
     """, (d["row_padding_px"], d["base_font_size_px"], d["header_font_size_px"],
@@ -13424,6 +13511,8 @@ def print_settings_reset(request: Request):
           d["category_note_font_size"],
           d["sig_margin_top_px"], d["sig_margin_bottom_px"], d["sig_margin_left_px"], d["sig_margin_right_px"], d["sig_img_height_px"],
           d["show_mlt_signature"], d["show_mlt_details"],
+          d["note_show"], d["note_margin_top_px"], d["note_margin_bottom_px"], d["note_margin_left_px"], d["note_margin_right_px"],
+          d["note_padding_px"], d["note_line_height"], d["note_text_align"], d["note_bold"], d["note_border"], d["note_table_cell_padding_px"],
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -13911,7 +14000,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 if n_key in t_keys and test_row[n_key]:
                     raw_note = str(test_row[n_key])
                     clean_note = prepare_category_note_html(raw_note)
-                    test_notes_html = f"<div class='report-test-note test-category-note interpretation-note'>{clean_note}</div>"
+                    if print_settings.get("note_show", 1):
+                        test_notes_html = f"<div class='report-test-note test-category-note interpretation-note'>{clean_note}</div>"
                     break
     except Exception as e:
         pass
@@ -14429,6 +14519,24 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         other_mode_link_html = f'<a href="/report-letterhead-preview/{patient_id}/{test_id}" class="btn" style="background: #7c3aed; margin-right: 6px;">📄 Letterhead Print</a>'
         print_button_label = "🖨️ Normal Print"
 
+    _ps = print_settings
+    _note_css = (
+        ".report-test-note { "
+        f"margin: {int(_ps.get('note_margin_top_px', 10))}px {int(_ps.get('note_margin_right_px', 0))}px "
+        f"{int(_ps.get('note_margin_bottom_px', 0))}px {int(_ps.get('note_margin_left_px', 0))}px !important; "
+        f"padding: {int(_ps.get('note_padding_px', 0))}px !important; "
+        f"line-height: {float(_ps.get('note_line_height', 1.4))} !important; "
+        f"text-align: {_ps.get('note_text_align', 'left') if _ps.get('note_text_align', 'left') in ('left', 'center', 'right', 'justify') else 'left'} !important; "
+        + ("font-weight: 700 !important; " if _ps.get('note_bold') else "")
+        + ("border: 0.6px solid #666 !important; border-radius: 3px; " if _ps.get('note_border') else "")
+        + "} "
+        ".report-test-note * { font-size: var(--dynamic-category-note-font) !important; "
+        + ("font-weight: 700 !important; " if _ps.get('note_bold') else "")
+        + "} "
+        f".report-test-note th, .report-test-note td {{ padding: {int(_ps.get('note_table_cell_padding_px', 3))}px 6px !important; "
+        f"line-height: {float(_ps.get('note_line_height', 1.4))} !important; }}"
+    )
+
     return f"""
     <!DOCTYPE html>
     <html>
@@ -14543,6 +14651,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                awkward blank gap before the notes/guidelines text below.
                This tightens the gap specifically in that case only -
                every other test's note spacing above is untouched. */
+            /* Description / notes box - admin-configurable at /print-settings. */
+            {_note_css}
             .fia-inline-row + .report-note, .fia-inline-row + .report-test-note, .fia-inline-row + .test-category-note, .fia-inline-row + .interpretation-note {{ margin-top: -5px; }}
 
             /* Tables typed into a Test Category's Notes / Description box
