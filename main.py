@@ -13303,7 +13303,7 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
 #sheet .lh{position:absolute;left:0;right:0;top:0;height:76px;background:repeating-linear-gradient(45deg,#eef2f7,#eef2f7 6px,#f8fafc 6px,#f8fafc 12px);
  color:#94a3b8;font-size:9px;display:flex;align-items:center;justify-content:center;font-family:'Segoe UI',Arial;}
 #sheet .in{position:absolute;top:76px;bottom:20px;left:30px;right:30px;display:flex;flex-direction:column;}
-#sheet .pt{border:1px solid #000;margin-bottom:6px;}
+#sheet .pt{border:0;margin-bottom:6px;}
 #sheet .pt div{padding:2px 4px;}
 #sheet table{border-collapse:collapse;width:100%;}
 #sheet th{border-top:1px solid #000;border-bottom:1px solid #000;text-align:left;}
@@ -14698,7 +14698,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             .top-barcode-container {{ text-align: right; margin-bottom: 8px; }}
             .top-barcode-container img {{ height: {_bc_h}px; width: {_bc_w}px; object-fit: fill; display: block; margin-left: auto; }}
 
-            .patient-box {{ border: 1px solid #333; border-radius: 3px; padding: 10px 15px; margin-bottom: 12px; background: rgba(255,255,255,0.9); }}
+            .patient-box {{ border: none; border-radius: 0; padding: 4px 0; margin-bottom: 12px; background: transparent; }}
 
             /* Patient Details Box: table-layout AUTO (not fixed) so the
                browser/WeasyPrint's standard table layout algorithm sizes
