@@ -2128,206 +2128,7 @@ async def login_post(request: Request):
     msg = "Invalid Username or Password!"
     return RedirectResponse(url=f"/login?error={msg}", status_code=303)
 
-# -------------------------------------------------------------
-# USER MANAGEMENT ROUTES (Add Users, View List & Delete)
-# -------------------------------------------------------------
-@app.post("/add-user")
-async def add_user(request: Request):
-    # Authorization verified against the database, not the cookie.
-    if not (user_can(request, "manage_users") or user_can(request, "can_manage_users")):
-        return render_locked_page("Manage Users")
-
-    form_data = await request.form()
-    username = form_data.get("username", "").strip()
-    password = form_data.get("password", "").strip()
-    role = form_data.get("role", "").strip()
-    selected_permissions = form_data.getlist("permissions")
-    permissions_str = ",".join(p for p in selected_permissions if p in PERMISSIONS)
-
-    # The protected admin username is reserved and can never be re-created
-    # or shadowed by a normal user row.
-    if username.strip().lower() == PROTECTED_ADMIN_USERNAME:
-        return RedirectResponse(url="/manage-users?error=reserved_username", status_code=303)
-
-    if username and password and role:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT INTO users (username, password, role, permissions) VALUES (?, ?, ?, ?)",
-            (username, hash_password(password), role, permissions_str)
-        )
-        conn.commit()
-        conn.close()
-        
-    return RedirectResponse(url="/manage-users", status_code=303)
-
-
-@app.get("/edit-user/{user_id}", response_class=HTMLResponse)
-def edit_user_page(user_id: int, request: Request):
-    if not (user_can(request, "manage_users") or user_can(request, "can_manage_users")):
-        return render_locked_page("Manage Users")
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
-    u = cursor.fetchone()
-    conn.close()
-    if not u:
-        return HTMLResponse("<h3>User not found.</h3><a href='/manage-users'>Back</a>", status_code=404)
-
-    # The primary admin account is immutable through the UI.
-    try:
-        _target_username = (u["username"] or "").strip().lower()
-    except Exception:
-        _target_username = ""
-    if _target_username == PROTECTED_ADMIN_USERNAME:
-        return HTMLResponse(
-            "<h3>The primary administrator account cannot be edited.</h3><a href='/manage-users'>Back</a>",
-            status_code=403
-        )
-
-    u_role = (u["role"] if "role" in u.keys() and u["role"] else "MLT")
-    u_perms = set((u["permissions"] if "permissions" in u.keys() and u["permissions"] else "").split(","))
-
-    checkboxes_html = ""
-    for perm_key, perm_label in PERMISSIONS.items():
-        checked = "checked" if perm_key in u_perms else ""
-        checkboxes_html += f"""
-        <label style="display:flex; align-items:center; gap:8px; margin-bottom:8px; font-size:14px; font-weight:600;">
-            <input type="checkbox" name="permissions" value="{perm_key}" {checked}> {html.escape(perm_label)}
-        </label>
-        """
-
-    role_options = ""
-    for r in ["Owner", "MLT", "Phlebotomist"]:
-        selected = "selected" if r.lower() == u_role.lower() else ""
-        role_options += f'<option value="{r}" {selected}>{r}</option>'
-
-    return f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <title>Edit User</title>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
-            body {{ background: #f4f7fe; color: #1b2559; }}
-            .header {{ background: #0d47a1; color: white; padding: 14px 28px; }}
-            .container {{ padding: 25px; max-width: 500px; margin: auto; }}
-            .card {{ background: #fff; padding: 24px; border-radius: 14px; box-shadow: 0px 8px 24px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
-            .form-group {{ margin-bottom: 15px; }}
-            .form-group label {{ display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }}
-            .form-control {{ width: 100%; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 14px; }}
-            .submit-btn {{ background: #0d47a1; color: white; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 700; cursor: pointer; }}
-        </style>
-    </head>
-    <body>
-        <div class="header"><h2><i class="fa-solid fa-user-pen"></i> Edit User: {html.escape(u["username"])}</h2></div>
-        <div class="container">
-            <div class="card">
-                <form action="/edit-user/{user_id}" method="POST">
-                    <div class="form-group">
-                        <label>Role</label>
-                        <select name="role" class="form-control">
-                            {role_options}
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Permissions (ignored if role is Owner - Owner always has full access)</label>
-                        {checkboxes_html}
-                    </div>
-                    <button type="submit" class="submit-btn"><i class="fa-solid fa-check"></i> Save Changes</button>
-                    <a href="/manage-users" style="margin-left:12px;">Cancel</a>
-                </form>
-            </div>
-        </div>
-    </body>
-    </html>
-    """
-
-
-@app.post("/edit-user/{user_id}")
-async def edit_user_post(user_id: int, request: Request):
-    if not (user_can(request, "manage_users") or user_can(request, "can_manage_users")):
-        return render_locked_page("Manage Users")
-
-    form_data = await request.form()
-    role = form_data.get("role", "").strip()
-    selected_permissions = form_data.getlist("permissions")
-    permissions_str = ",".join(p for p in selected_permissions if p in PERMISSIONS)
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    # Re-check the target server-side: the user_id comes straight from the
-    # URL, so the protected-admin guard must run here too, not only on the
-    # GET page that renders the form.
-    cursor.execute("SELECT username FROM users WHERE id = ?", (user_id,))
-    target = cursor.fetchone()
-    if not target:
-        conn.close()
-        return HTMLResponse("<h3>User not found.</h3><a href='/manage-users'>Back</a>", status_code=404)
-
-    try:
-        target_username = (target["username"] or "").strip().lower()
-    except Exception:
-        target_username = ""
-    if target_username == PROTECTED_ADMIN_USERNAME:
-        conn.close()
-        return HTMLResponse(
-            "<h3>The primary administrator account cannot be modified.</h3><a href='/manage-users'>Back</a>",
-            status_code=403
-        )
-
-    cursor.execute("UPDATE users SET role = ?, permissions = ? WHERE id = ?", (role, permissions_str, user_id))
-    conn.commit()
-    conn.close()
-    return RedirectResponse(url="/manage-users", status_code=303)
-
-
-@app.get("/delete-user/{user_id}")
-def delete_user(user_id: int, request: Request):
-    """Delete a user account.
-
-    Previously this route had NO authorization check of any kind - any
-    visitor who knew the URL could delete any account, including the
-    administrator, locking everyone out of the system. It now requires a
-    database-verified manage-users permission and refuses to delete either
-    the protected admin account or the caller's own account.
-    """
-    if not (user_can(request, "manage_users") or user_can(request, "can_manage_users")):
-        return render_locked_page("Manage Users")
-
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("SELECT username FROM users WHERE id = ?", (user_id,))
-    target = cursor.fetchone()
-    if not target:
-        conn.close()
-        return RedirectResponse(url="/manage-users?error=user_not_found", status_code=303)
-
-    try:
-        target_username = (target["username"] or "").strip()
-    except Exception:
-        target_username = ""
-
-    # 1. Never delete the primary administrator.
-    if target_username.strip().lower() == PROTECTED_ADMIN_USERNAME:
-        conn.close()
-        return RedirectResponse(url="/manage-users?error=cannot_delete_admin", status_code=303)
-
-    # 2. Never let a user delete the account they are logged in as.
-    current_username = (request.cookies.get("username", "") or "").strip()
-    if current_username and target_username.strip().lower() == current_username.strip().lower():
-        conn.close()
-        return RedirectResponse(url="/manage-users?error=cannot_delete_self", status_code=303)
-
-    cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    conn.commit()
-    conn.close()
-    return RedirectResponse(url="/manage-users?msg=user_deleted", status_code=303)
+# (User management routes live in the rebuilt block further below: /manage-users, /add-user, /edit-user, /change-user-password, /delete-user)
 
 # -----------------------------
 # HELPER FUNCTIONS
@@ -4160,19 +3961,315 @@ def dashboard(request: Request):
         page = page.replace(key, val)
     return page
 
-# -------------------------------------------------------------
-# 2. MANAGE USERS ROUTE (100% Crash-Proof & Error-Free)
-# -------------------------------------------------------------
+# =============================================================
+# USER MANAGEMENT (rebuilt): permission picker, password reset,
+# validations, 3D card UI. Routes: /manage-users, /add-user,
+# /edit-user/{id}, /change-user-password/{id}, /delete-user/{id}
+# =============================================================
+USER_ROLES = ["Owner", "MLT", "Phlebotomist"]
+
+# (group title, icon, [(permission key, icon, short description)])
+PERMISSION_GROUPS = [
+    ("Patients & Results", "fa-user-injured", [
+        ("add_patient", "fa-user-plus", "Register new patients"),
+        ("can_edit_patients", "fa-user-pen", "Edit registered patient details"),
+        ("can_edit_results", "fa-file-pen", "Enter, edit and print test results"),
+        ("can_view_reports", "fa-file-medical", "View reports and analytics pages"),
+        ("share_reports", "fa-share-nodes", "Share reports and WhatsApp marketing"),
+    ]),
+    ("Billing", "fa-cash-register", [
+        ("cashier_billing", "fa-cash-register", "Take payments, discounts and refunds"),
+        ("can_cancel_bills", "fa-ban", "Cancel bills and registrations"),
+    ]),
+    ("Analytics", "fa-chart-line", [
+        ("reports", "fa-chart-line", "Reports, sales &amp; finance, price list"),
+    ]),
+    ("Lab Setup", "fa-gear", [
+        ("add_test", "fa-vial", "Add new tests"),
+        ("manage_tests", "fa-gear", "Manage tests, ranges and packages"),
+        ("manage_doctors", "fa-user-doctor", "Manage referring doctors"),
+        ("manage_centers", "fa-hospital", "Manage collecting centers"),
+        ("print_settings", "fa-sliders", "Change print layout settings"),
+    ]),
+    ("Administration", "fa-user-shield", [
+        ("manage_users", "fa-user-gear", "Add / edit / delete users, reset passwords"),
+        ("can_manage_users", "fa-user-gear", "Same as above (granular flag)"),
+    ]),
+]
+
+# Quick presets - they only tick boxes; the admin still reviews and saves.
+PERMISSION_PRESETS = {
+    "MLT": ["add_patient", "can_edit_patients", "can_edit_results", "can_view_reports", "share_reports"],
+    "Reception": ["add_patient", "can_edit_patients", "cashier_billing"],
+    "Cashier": ["cashier_billing", "add_patient"],
+}
+
+MIN_PASSWORD_LEN = 6
+
+USER_MESSAGES = {
+    "user_created": ("ok", "User created successfully."),
+    "user_updated": ("ok", "User access updated."),
+    "password_changed": ("ok", "Password changed. The user must sign in again with the new password."),
+    "user_deleted": ("ok", "User deleted."),
+    "reserved_username": ("err", "That username is reserved."),
+    "duplicate_user": ("err", "A user with that username already exists."),
+    "bad_username": ("err", "Username must be 3-40 characters: letters, numbers, dot, dash, underscore or @."),
+    "weak_password": ("err", f"Password must be at least {MIN_PASSWORD_LEN} characters."),
+    "password_mismatch": ("err", "The two passwords do not match."),
+    "bad_role": ("err", "Please choose a valid role."),
+    "missing_fields": ("err", "Username, password and role are all required."),
+    "user_not_found": ("err", "User not found."),
+    "cannot_delete_admin": ("err", "The primary administrator cannot be deleted."),
+    "cannot_delete_self": ("err", "You cannot delete the account you are signed in with."),
+    "self_lockout": ("err", "You cannot remove your own user-management access."),
+    "admin_protected": ("err", "The primary administrator account cannot be modified."),
+}
+
+
+def _user_banner_html(request: Request) -> str:
+    code = (request.query_params.get("msg") or request.query_params.get("error") or "").strip()
+    kind_msg = USER_MESSAGES.get(code)
+    if not kind_msg:
+        return ""
+    kind, text = kind_msg
+    icon = "fa-circle-check" if kind == "ok" else "fa-circle-exclamation"
+    return f'<div class="mu-banner {kind}"><i class="fa-solid {icon}"></i> {html.escape(text)}</div>'
+
+
+def _perm_picker_html(selected: set, role_select_id: str) -> str:
+    """Tick-box picker listing every permission in the system."""
+    selected = set(selected or ())
+    known = set()
+    groups_html = ""
+    groups = list(PERMISSION_GROUPS)
+    listed = {k for _t, _i, items in groups for (k, _ic, _d) in items}
+    extra = [(k, "fa-key", "") for k in PERMISSIONS if k not in listed]
+    if extra:
+        groups.append(("Other", "fa-key", extra))
+    for title, g_icon, items in groups:
+        items_html = ""
+        for key, icon, desc in items:
+            if key not in PERMISSIONS:
+                continue
+            known.add(key)
+            on = key in selected
+            items_html += (
+                f'<label class="pp-item{" on" if on else ""}">'
+                f'<input type="checkbox" name="permissions" value="{html.escape(key)}"{" checked" if on else ""}>'
+                f'<span class="pp-ic"><i class="fa-solid {icon}"></i></span>'
+                f'<span class="pp-tx"><b>{html.escape(PERMISSIONS[key])}</b><small>{desc}</small></span>'
+                f'<span class="pp-tick"><i class="fa-solid fa-check"></i></span></label>'
+            )
+        if not items_html:
+            continue
+        groups_html += (
+            f'<div class="pp-group"><div class="pp-gh"><span><i class="fa-solid {g_icon}"></i> {html.escape(title)}</span>'
+            f'<button type="button" class="pp-link" data-group-all>All</button></div>'
+            f'<div class="pp-grid">{items_html}</div></div>'
+        )
+    preset_btns = "".join(
+        f'<button type="button" class="pp-btn" data-preset="{html.escape(",".join(v))}">{html.escape(n)}</button>'
+        for n, v in PERMISSION_PRESETS.items()
+    )
+    return (
+        f'<div class="perm-picker" data-role-select="{html.escape(role_select_id)}">'
+        f'<div class="pp-tools"><span class="pp-lab">Quick presets:</span>{preset_btns}'
+        '<button type="button" class="pp-btn all" data-all>Select all</button>'
+        '<button type="button" class="pp-btn clr" data-clear>Clear</button>'
+        '<span class="pp-count"><b data-count>0</b> selected</span></div>'
+        '<div class="pp-owner"><i class="fa-solid fa-crown"></i> Owner role has full access - these ticks are ignored.</div>'
+        f'{groups_html}</div>'
+    )
+
+
+_MU_CSS = r"""
+<style>
+.mu{--mu-primary:var(--primary,#0f4c81);--mu-card:var(--card,#fff);--mu-text:var(--text,#1b2559);--mu-muted:var(--muted,#64748b);--mu-border:var(--border,#dbe4f0);--mu-soft:var(--primary-soft,#eaf2fb);
+ max-width:1180px;margin:0 auto;padding:6px 4px 40px;color:var(--mu-text);font-family:'Segoe UI',system-ui,Arial,sans-serif;}
+.mu *{box-sizing:border-box;}
+.mu-banner{padding:11px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:14px;box-shadow:0 6px 14px rgba(15,23,42,.1),inset 0 1px 0 rgba(255,255,255,.6);}
+.mu-banner.ok{background:linear-gradient(180deg,#dcfce7,#bbf7d0);color:#166534;}
+.mu-banner.err{background:linear-gradient(180deg,#fee2e2,#fecaca);color:#991b1b;}
+.mu-top{display:flex;gap:14px;flex-wrap:wrap;align-items:stretch;margin-bottom:20px;perspective:1200px;}
+.mu-stat{flex:1;min-width:150px;padding:14px 18px;border-radius:16px;background:linear-gradient(160deg,var(--mu-card),var(--mu-soft));border:1px solid var(--mu-border);border-bottom:5px solid rgba(15,76,129,.25);
+ box-shadow:0 16px 26px -14px rgba(15,61,110,.35),inset 0 1px 0 rgba(255,255,255,.7);transform:rotateX(3deg);transition:.2s;}
+.mu-stat:hover{transform:rotateX(0) translateY(-4px);}
+.mu-stat b{display:block;font-size:28px;font-weight:800;color:var(--mu-primary);}
+.mu-stat span{font-size:12px;font-weight:700;color:var(--mu-muted);text-transform:uppercase;letter-spacing:.5px;}
+.mu-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px;}
+.mu-search{flex:1;min-width:220px;height:44px;padding:0 14px 0 40px;border-radius:12px;border:1px solid var(--mu-border);background:var(--mu-card) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>") no-repeat 13px center;
+ color:var(--mu-text);font-size:14px;box-shadow:inset 0 2px 4px rgba(15,23,42,.08);outline:none;font-family:inherit;}
+.mu-search:focus{border-color:var(--mu-primary);box-shadow:inset 0 2px 4px rgba(15,23,42,.06),0 0 0 3px rgba(15,76,129,.15);}
+.mu-btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:12px;padding:11px 20px;font-weight:800;font-size:14px;cursor:pointer;color:#fff;text-decoration:none;font-family:inherit;
+ background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 4px 0 #0a3560,0 8px 14px rgba(15,76,129,.3);transition:.1s;}
+.mu-btn:active{transform:translateY(4px);box-shadow:0 0 0 #0a3560;}
+.mu-btn.green{background:linear-gradient(180deg,#22c55e,#15803d);box-shadow:0 4px 0 #0f5c2c,0 8px 14px rgba(22,163,74,.3);}
+.mu-btn.gray{background:linear-gradient(180deg,#f8fafc,#e2e8f0);color:#334155;box-shadow:0 4px 0 #b6c2d4,0 8px 12px rgba(15,23,42,.1);}
+.mu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:20px;perspective:1400px;margin-bottom:30px;}
+.mu-user{background:linear-gradient(160deg,var(--mu-card),var(--mu-soft));border-radius:18px;border:1px solid var(--mu-border);border-bottom:6px solid rgba(15,76,129,.22);padding:16px;
+ box-shadow:0 20px 30px -14px rgba(15,61,110,.32),0 4px 8px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.7);transform:rotateX(2deg);transform-origin:50% 100%;transition:transform .2s,box-shadow .2s;}
+.mu-user:hover{transform:rotateX(0) translateY(-6px);box-shadow:0 28px 38px -16px rgba(15,61,110,.4),inset 0 1px 0 rgba(255,255,255,.7);}
+.mu-uh{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
+.mu-av{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:20px;flex:none;
+ box-shadow:0 5px 10px rgba(0,0,0,.25),inset 0 2px 0 rgba(255,255,255,.35);text-shadow:0 1px 2px rgba(0,0,0,.3);}
+.mu-un{font-weight:800;font-size:16px;word-break:break-word;}
+.mu-id{font-size:11.5px;color:var(--mu-muted);}
+.mu-role{margin-left:auto;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;padding:5px 10px;border-radius:99px;background:var(--mu-soft);color:var(--mu-primary);border:1px solid var(--mu-border);}
+.mu-role.owner{background:linear-gradient(180deg,#fef3c7,#fde68a);color:#92400e;border-color:#fcd34d;}
+.mu-chips{display:flex;flex-wrap:wrap;gap:5px;min-height:30px;margin-bottom:14px;}
+.mu-chip{font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;background:rgba(15,76,129,.1);color:var(--mu-primary);}
+.mu-chip.more{background:#e2e8f0;color:#475569;}
+.mu-chip.none{background:#fee2e2;color:#991b1b;}
+.mu-act{display:flex;gap:8px;flex-wrap:wrap;}
+.mu-act a,.mu-act button{flex:1;min-width:84px;text-align:center;border:0;border-radius:10px;padding:9px 10px;font-weight:800;font-size:12.5px;cursor:pointer;text-decoration:none;font-family:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:.1s;}
+.mu-act .e{background:linear-gradient(180deg,#eff6ff,#dbeafe);color:#1d4ed8;box-shadow:0 3px 0 #b3c9ee;}
+.mu-act .p{background:linear-gradient(180deg,#fffbeb,#fef3c7);color:#b45309;box-shadow:0 3px 0 #e8d08a;}
+.mu-act .d{background:linear-gradient(180deg,#fef2f2,#fee2e2);color:#b91c1c;box-shadow:0 3px 0 #efb4b4;}
+.mu-act a:active,.mu-act button:active{transform:translateY(3px);box-shadow:none;}
+.mu-act form{flex:1;margin:0;display:flex;}
+.mu-act form button{width:100%;}
+.mu-empty{padding:34px;text-align:center;color:var(--mu-muted);border:2px dashed var(--mu-border);border-radius:16px;grid-column:1/-1;}
+.mu-card{background:linear-gradient(160deg,var(--mu-card),var(--mu-soft));border-radius:20px;border:1px solid var(--mu-border);border-bottom:6px solid rgba(15,76,129,.22);padding:22px;margin-bottom:24px;
+ box-shadow:0 22px 34px -16px rgba(15,61,110,.35),inset 0 1px 0 rgba(255,255,255,.7);}
+.mu-card h3{margin:0 0 16px;font-size:18px;display:flex;align-items:center;gap:10px;color:var(--mu-primary);}
+.mu-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-bottom:16px;}
+.mu-f > label{display:block;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--mu-text);margin-bottom:6px;}
+.mu-in{width:100%;height:46px;padding:0 14px;border:1px solid var(--mu-border);border-radius:12px;font-size:14.5px;background:var(--mu-card);color:var(--mu-text);
+ box-shadow:inset 0 2px 4px rgba(15,23,42,.08);outline:none;font-family:inherit;}
+.mu-in:focus{border-color:var(--mu-primary);box-shadow:inset 0 2px 4px rgba(15,23,42,.06),0 0 0 3px rgba(15,76,129,.15);}
+.mu-pw{position:relative;display:flex;gap:8px;}
+.mu-pw .mu-in{padding-right:44px;}
+.mu-eye{position:absolute;right:8px;top:7px;width:32px;height:32px;border:0;background:transparent;color:#94a3b8;cursor:pointer;border-radius:8px;}
+.mu-eye:hover{color:var(--mu-primary);background:var(--mu-soft);}
+.mu-gen{flex:none;height:46px;border:0;border-radius:12px;padding:0 14px;font-weight:800;cursor:pointer;background:linear-gradient(180deg,#f8fafc,#e2e8f0);color:#334155;box-shadow:0 3px 0 #b6c2d4;font-family:inherit;}
+.mu-meter{height:6px;border-radius:99px;background:#e2e8f0;margin-top:7px;overflow:hidden;}
+.mu-meter i{display:block;height:100%;width:0;border-radius:99px;transition:.2s;}
+.mu-hint{font-size:11.5px;color:var(--mu-muted);margin-top:5px;}
+.perm-picker{border:1px solid var(--mu-border);border-radius:16px;padding:14px;background:rgba(255,255,255,.35);box-shadow:inset 0 2px 6px rgba(15,23,42,.06);}
+.pp-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;}
+.pp-lab{font-size:12px;font-weight:800;color:var(--mu-muted);}
+.pp-btn{border:0;border-radius:9px;padding:7px 12px;font-weight:800;font-size:12px;cursor:pointer;color:#0f3d6e;font-family:inherit;background:linear-gradient(180deg,#fff,#e2e8f0);box-shadow:0 3px 0 #b6c2d4;}
+.pp-btn:active{transform:translateY(3px);box-shadow:none;}
+.pp-btn.all{color:#166534;} .pp-btn.clr{color:#b91c1c;}
+.pp-count{margin-left:auto;font-size:12.5px;color:var(--mu-muted);} .pp-count b{color:var(--mu-primary);font-size:15px;}
+.pp-owner{display:none;padding:9px 12px;border-radius:10px;background:#fef3c7;color:#92400e;font-weight:700;font-size:12.5px;margin-bottom:12px;}
+.perm-picker.owner .pp-owner{display:block;}
+.perm-picker.owner .pp-group{opacity:.45;}
+.pp-group{margin-bottom:14px;}
+.pp-gh{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--mu-primary);margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--mu-border);}
+.pp-link{border:0;background:transparent;color:#2563eb;font-weight:800;font-size:12px;cursor:pointer;text-decoration:underline;font-family:inherit;}
+.pp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;}
+.pp-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:13px;cursor:pointer;background:linear-gradient(180deg,var(--mu-card),#f1f5f9);border:1px solid var(--mu-border);border-bottom:4px solid #cbd5e1;
+ box-shadow:0 6px 10px -6px rgba(15,23,42,.25);transition:transform .12s,box-shadow .12s,border-color .12s;user-select:none;}
+.pp-item:hover{transform:translateY(-2px);box-shadow:0 10px 14px -8px rgba(15,23,42,.35);}
+.pp-item input{display:none;}
+.pp-ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#e2e8f0;color:#64748b;flex:none;font-size:14px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.08);}
+.pp-tx{flex:1;min-width:0;} .pp-tx b{display:block;font-size:13px;} .pp-tx small{display:block;font-size:11px;color:var(--mu-muted);line-height:1.3;}
+.pp-tick{width:24px;height:24px;border-radius:50%;border:2px solid #cbd5e1;display:flex;align-items:center;justify-content:center;font-size:11px;color:transparent;background:#fff;flex:none;}
+.pp-item.on{background:linear-gradient(180deg,#ecfdf5,#d1fae5);border-color:#6ee7b7;border-bottom-color:#34d399;}
+.pp-item.on .pp-ic{background:linear-gradient(180deg,#34d399,#059669);color:#fff;}
+.pp-item.on .pp-tick{background:#16a34a;border-color:#16a34a;color:#fff;}
+.mu-modal{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);padding:16px;}
+.mu-modal.show{display:flex;}
+.mu-mbox{width:100%;max-width:440px;border-radius:20px;background:var(--mu-card);padding:22px;border-bottom:6px solid rgba(15,76,129,.3);box-shadow:0 30px 60px rgba(0,0,0,.4);animation:muIn .2s ease-out;}
+@keyframes muIn{from{opacity:0;transform:translateY(12px) scale(.97);}to{opacity:1;transform:none;}}
+.mu-mbox h3{margin:0 0 4px;color:var(--mu-primary);} .mu-mbox p{margin:0 0 14px;font-size:13px;color:var(--mu-muted);}
+.mu-mf{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;}
+.mu-err{color:#b91c1c;font-size:12.5px;font-weight:700;min-height:18px;margin-top:6px;}
+</style>
+"""
+
+_MU_JS = r"""
+<script>
+(function(){
+ function $(s,r){return (r||document).querySelector(s);} function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}
+ $$('.perm-picker').forEach(function(pk){
+  var boxes=$$('input[type=checkbox]',pk), cnt=$('[data-count]',pk);
+  function sync(){var n=0;boxes.forEach(function(b){b.closest('.pp-item').classList.toggle('on',b.checked);if(b.checked)n++;});cnt.textContent=n;}
+  pk.addEventListener('change',sync);
+  $$('[data-preset]',pk).forEach(function(b){b.onclick=function(){var set=b.getAttribute('data-preset').split(',');boxes.forEach(function(c){c.checked=set.indexOf(c.value)>-1;});sync();};});
+  var all=$('[data-all]',pk); if(all) all.onclick=function(){boxes.forEach(function(c){c.checked=true;});sync();};
+  var clr=$('[data-clear]',pk); if(clr) clr.onclick=function(){boxes.forEach(function(c){c.checked=false;});sync();};
+  $$('[data-group-all]',pk).forEach(function(b){b.onclick=function(){var g=$$('input[type=checkbox]',b.closest('.pp-group'));var allOn=g.every(function(c){return c.checked;});g.forEach(function(c){c.checked=!allOn;});sync();};});
+  var rs=document.getElementById(pk.getAttribute('data-role-select'));
+  function role(){pk.classList.toggle('owner',!!rs&&rs.value==='Owner');}
+  if(rs){rs.addEventListener('change',role);role();}
+  sync();
+ });
+ function score(v){var s=0;if(v.length>=6)s++;if(v.length>=10)s++;if(/[A-Z]/.test(v)&&/[a-z]/.test(v))s++;if(/\d/.test(v))s++;if(/[^A-Za-z0-9]/.test(v))s++;return s;}
+ $$('[data-pw]').forEach(function(inp){
+  var m=inp.parentNode.parentNode.querySelector('.mu-meter i');
+  inp.addEventListener('input',function(){if(!m)return;var s=score(inp.value);m.style.width=(s*20)+'%';m.style.background=['#ef4444','#ef4444','#f59e0b','#eab308','#22c55e','#16a34a'][s];});
+ });
+ $$('.mu-eye').forEach(function(b){b.onclick=function(){var i=b.parentNode.querySelector('input');i.type=i.type==='password'?'text':'password';b.firstElementChild.className='fa-regular '+(i.type==='password'?'fa-eye':'fa-eye-slash');};});
+ $$('.mu-gen').forEach(function(b){b.onclick=function(){
+  var ch='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$%',a=new Uint32Array(12),o='';(window.crypto||window.msCrypto).getRandomValues(a);
+  for(var i=0;i<a.length;i++)o+=ch[a[i]%ch.length];
+  var f=b.closest('form');$$('input[data-pw]',f).forEach(function(i){i.value=o;i.type='text';i.dispatchEvent(new Event('input'));});
+ };});
+ var q=$('#muSearch');
+ if(q) q.addEventListener('input',function(){var t=q.value.toLowerCase();$$('.mu-user').forEach(function(c){c.style.display=c.getAttribute('data-search').indexOf(t)>-1?'':'none';});});
+ var modal=$('#muPwModal');
+ window.muPw=function(id,name){var f=$('#muPwForm');f.action='/change-user-password/'+id;$('#muPwName').textContent=name;f.reset();$('#muPwErr').textContent='';$('.mu-meter i',f).style.width='0';modal.classList.add('show');setTimeout(function(){$('input[name=new_password]',f).focus();},50);};
+ window.muClose=function(){modal.classList.remove('show');};
+ if(modal){modal.addEventListener('click',function(e){if(e.target===modal)muClose();});document.addEventListener('keydown',function(e){if(e.key==='Escape')muClose();});}
+ $$('form[data-pwcheck]').forEach(function(f){f.addEventListener('submit',function(e){
+  var a=$('input[name=new_password]',f),b=$('input[name=confirm_password]',f),er=$('.mu-err',f);
+  var msg='';if(a.value.length<__MINLEN__)msg='Password must be at least __MINLEN__ characters.';else if(a.value!==b.value)msg='The two passwords do not match.';
+  if(msg){e.preventDefault();if(er)er.textContent=msg;else alert(msg);}
+ });});
+})();
+</script>
+""".replace("__MINLEN__", str(MIN_PASSWORD_LEN))
+
+
+def _invalidate_user_sessions(username: str, keep_token: str = "") -> None:
+    """Sign the user out everywhere (used after a password change)."""
+    uname = (username or "").strip().lower()
+    if not uname:
+        return
+    try:
+        with _SESSIONS_LOCK:
+            for tok in [t for t, e in SESSIONS.items()
+                        if str(e.get("username", "")).strip().lower() == uname and t != keep_token]:
+                SESSIONS.pop(tok, None)
+    except Exception:
+        pass
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        if keep_token:
+            cur.execute("DELETE FROM sessions WHERE LOWER(TRIM(username)) = ? AND token != ?", (uname, keep_token))
+        else:
+            cur.execute("DELETE FROM sessions WHERE LOWER(TRIM(username)) = ?", (uname,))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def _user_row_val(u, key, default=""):
+    try:
+        return u[key] if key in u.keys() and u[key] is not None else default
+    except Exception:
+        return default
+
+
+_AVATAR_COLORS = ["#2563eb", "#7c3aed", "#db2777", "#ea580c", "#059669", "#0891b2", "#4f46e5", "#be123c"]
+
+
+def _can_manage_users_req(request: Request) -> bool:
+    return bool(user_can(request, "manage_users") or user_can(request, "can_manage_users"))
+
+
 @app.get("/manage-users", response_class=HTMLResponse)
 def manage_users(request: Request):
     current_user = get_current_user(request)
-    if not user_has_access(current_user, "manage_users"):
+    if not (user_has_access(current_user, "manage_users") or _can_manage_users_req(request)):
         return render_locked_page("Manage Users")
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    
-    # 1. Ensure table and columns exist properly
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4181,228 +4278,373 @@ def manage_users(request: Request):
             role TEXT
         )
     ''')
-    try:
-        cursor.execute("ALTER TABLE users ADD COLUMN role TEXT")
-        conn.commit()
-    except Exception:
-        pass
-    try:
-        cursor.execute("ALTER TABLE users ADD COLUMN permissions TEXT")
-        conn.commit()
-    except Exception:
-        pass
-        
-    # The primary administrator is deliberately excluded from the user list.
-    # It cannot be edited or deleted, so showing it only invites confusion
-    # and offers an attack surface via the row's action links.
+    for _alter in ("ALTER TABLE users ADD COLUMN role TEXT", "ALTER TABLE users ADD COLUMN permissions TEXT"):
+        try:
+            cursor.execute(_alter)
+            conn.commit()
+        except Exception:
+            pass
+    # The primary administrator is never listed (cannot be edited/deleted).
     cursor.execute(
-        "SELECT * FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) != ?",
+        "SELECT * FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) != ? ORDER BY LOWER(username)",
         (PROTECTED_ADMIN_USERNAME,)
     )
     users = cursor.fetchall()
     conn.close()
 
-    users_rows = ""
-    if users:
-        for u in users:
-            # Safe extraction preventing any KeyError / IndexError
-            try:
-                u_id = u["id"]
-            except Exception:
-                u_id = u[0] if len(u) > 0 else 1
-            
-            try:
-                u_name = u["username"]
-            except Exception:
-                u_name = u[1] if len(u) > 1 else "Unknown"
-            
-            try:
-                u_role = u["role"] if "role" in u.keys() and u["role"] else "MLT"
-            except Exception:
-                u_role = "MLT"
+    n_owner = 0
+    cards = ""
+    for u in users:
+        u_id = _user_row_val(u, "id", 0)
+        u_name = str(_user_row_val(u, "username", "Unknown"))
+        u_role = str(_user_row_val(u, "role", "") or "MLT")
+        perms = [p for p in str(_user_row_val(u, "permissions", "")).split(",") if p]
+        is_owner = u_role.strip().lower() in FULL_ACCESS_ROLES
+        n_owner += 1 if is_owner else 0
+        if is_owner:
+            chips = '<span class="mu-chip">Full access</span>'
+        elif perms:
+            shown = "".join(f'<span class="mu-chip">{html.escape(PERMISSIONS.get(p, p))}</span>' for p in perms[:4])
+            more = f'<span class="mu-chip more">+{len(perms) - 4} more</span>' if len(perms) > 4 else ""
+            chips = shown + more
+        else:
+            chips = '<span class="mu-chip none">No permissions</span>'
+        color = _AVATAR_COLORS[sum(ord(c) for c in u_name) % len(_AVATAR_COLORS)]
+        initial = html.escape((u_name[:1] or "?").upper())
+        search = html.escape(f"{u_name} {u_role} {' '.join(PERMISSIONS.get(p, p) for p in perms)}".lower(), quote=True)
+        cards += f"""
+        <div class="mu-user" data-search="{search}">
+          <div class="mu-uh">
+            <div class="mu-av" style="background:linear-gradient(160deg,{color},#0b1f4a);">{initial}</div>
+            <div><div class="mu-un">{html.escape(u_name)}</div><div class="mu-id">User #{u_id}</div></div>
+            <span class="mu-role{' owner' if is_owner else ''}">{html.escape(u_role)}</span>
+          </div>
+          <div class="mu-chips">{chips}</div>
+          <div class="mu-act">
+            <a class="e" href="/edit-user/{u_id}"><i class="fa-solid fa-user-shield"></i> Access</a>
+            <button type="button" class="p" onclick="muPw({u_id}, this.getAttribute('data-n'))" data-n="{html.escape(u_name, quote=True)}"><i class="fa-solid fa-key"></i> Password</button>
+            <form action="/delete-user/{u_id}" method="post" onsubmit="return confirm('Delete user &quot;{html.escape(u_name, quote=True)}&quot;? This cannot be undone.');">
+              <button type="submit" class="d"><i class="fa-solid fa-trash"></i> Delete</button>
+            </form>
+          </div>
+        </div>"""
+    if not cards:
+        cards = '<div class="mu-empty"><i class="fa-solid fa-users" style="font-size:28px;"></i><br>No users yet. Create the first one below.</div>'
 
-            try:
-                u_perms_raw = u["permissions"] if "permissions" in u.keys() and u["permissions"] else ""
-            except Exception:
-                u_perms_raw = ""
-            u_perms_set = {p for p in u_perms_raw.split(",") if p}
-            if u_role.strip().lower() in FULL_ACCESS_ROLES:
-                perms_display = "All (Owner)"
-            elif u_perms_set:
-                perms_display = ", ".join(PERMISSIONS.get(p, p) for p in u_perms_set)
-            else:
-                perms_display = "<span style='color:#a0aec0;'>None</span>"
-
-            users_rows += f"""
-            <tr>
-                <td style="padding: 12px; font-weight: 700;">#{u_id}</td>
-                <td style="padding: 12px; font-weight: 600;">{u_name}</td>
-                <td style="padding: 12px;">
-                    <span style="background: rgba(13, 71, 161, 0.1); color: var(--btn-color); padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase;">
-                        {u_role}
-                    </span>
-                </td>
-                <td style="padding: 12px; font-size: 12px;">{perms_display}</td>
-                <td style="padding: 12px; text-align: center; white-space: nowrap;">
-                    <a href="/edit-user/{u_id}" style="color: #0d47a1; text-decoration: none; font-weight: 700; font-size: 12px; background: rgba(13, 71, 161, 0.1); padding: 6px 12px; border-radius: 6px; margin-right: 6px;">
-                        <i class="fa-solid fa-pen"></i> Edit
-                    </a>
-                    <a href="/delete-user/{u_id}" onclick="return confirm('Are you sure you want to delete this user?');" style="color: #e53e3e; text-decoration: none; font-weight: 700; font-size: 12px; background: rgba(229, 62, 62, 0.1); padding: 6px 12px; border-radius: 6px;">
-                        <i class="fa-solid fa-trash"></i> Delete
-                    </a>
-                </td>
-            </tr>
-            """
-    else:
-        users_rows = '<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">No users found. Create a new user below.</td></tr>'
-
-    permission_checkboxes = ""
-    for perm_key, perm_label in PERMISSIONS.items():
-        permission_checkboxes += f"""
-        <label style="display:flex; align-items:center; gap:8px; margin-bottom:8px; font-size:14px; font-weight:600;">
-            <input type="checkbox" name="permissions" value="{perm_key}"> {html.escape(perm_label)}
-        </label>
-        """
-
-    return f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Lab System - Manage Users</title>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            :root {{
-                --bg-color: #f4f7fe;
-                --header-bg: #0d47a1;
-                --card-bg: #ffffff;
-                --text-main: #1b2559;
-                --text-muted: #707eae;
-                --border-color: #e2e8f0;
-                --btn-color: #0d47a1;
-                --shadow: 0px 8px 24px rgba(0, 0, 0, 0.05);
-            }}
-            * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
-            body {{ background: var(--bg-color); color: var(--text-main); }}
-            
-            .header {{
-                background: var(--header-bg);
-                color: white;
-                padding: 14px 28px;
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-            }}
-            .header h2 {{ font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }}
-            
-            .back-btn {{
-                background: rgba(255, 255, 255, 0.2);
-                color: white;
-                text-decoration: none;
-                padding: 6px 14px;
-                border-radius: 20px;
-                font-size: 13px;
-                font-weight: 600;
-                transition: 0.2s;
-            }}
-            .back-btn:hover {{ background: rgba(255, 255, 255, 0.3); }}
-
-            .container {{ padding: 25px; max-width: 900px; margin: auto; }}
-            
-            .card {{
-                background: var(--card-bg);
-                padding: 24px;
-                border-radius: 14px;
-                box-shadow: var(--shadow);
-                border: 1px solid var(--border-color);
-                margin-bottom: 25px;
-            }}
-            
-            .card h3 {{ margin-bottom: 16px; font-size: 16px; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 8px; }}
-
-            .form-group {{ margin-bottom: 15px; }}
-            .form-group label {{ display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }}
-            .form-control {{ width: 100%; padding: 10px 14px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 14px; outline: none; }}
-            .form-control:focus {{ border-color: var(--btn-color); }}
-
-            .submit-btn {{
-                background: var(--btn-color);
-                color: white;
-                border: none;
-                padding: 10px 20px;
-                border-radius: 8px;
-                font-weight: 700;
-                font-size: 14px;
-                cursor: pointer;
-                transition: 0.2s;
-            }}
-            .submit-btn:hover {{ opacity: 0.9; }}
-
-            table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-            th {{ background: var(--header-bg); color: white; text-align: left; padding: 12px; font-weight: 600; }}
-            td {{ border-bottom: 1px solid var(--border-color); }}
-            tr:hover {{ background: rgba(0,0,0,0.01); }}
-        </style>
-    </head>
-    <body>
-        <div class="header">
-            <h2><i class="fa-solid fa-user-gear"></i> User Management</h2>
-            <a href="/dashboard" class="back-btn"><i class="fa-solid fa-arrow-left"></i> Back to Dashboard</a>
+    add_form = f"""
+    <div class="mu-card" id="addUser">
+      <h3><i class="fa-solid fa-user-plus"></i> Add New System User</h3>
+      <form action="/add-user" method="post" data-pwcheck>
+        <div class="mu-row">
+          <div class="mu-f"><label for="nu">Username</label>
+            <input class="mu-in" id="nu" type="text" name="username" required minlength="3" maxlength="40" autocomplete="off" placeholder="e.g. nimal.mlt" pattern="[A-Za-z0-9._@\\-]+"></div>
+          <div class="mu-f"><label for="nr">Role</label>
+            <select class="mu-in" id="nr" name="role">{''.join(f'<option value="{r}"' + (' selected' if r == 'MLT' else '') + f'>{r}</option>' for r in USER_ROLES)}</select></div>
         </div>
-
-        <div class="container">
-            <!-- Add User Form -->
-            <div class="card">
-                <h3><i class="fa-solid fa-user-plus"></i> Add New System User</h3>
-                <form action="/add-user" method="POST">
-                    <div class="form-group">
-                        <label>Username</label>
-                        <input type="text" name="username" class="form-control" required placeholder="Enter username">
-                    </div>
-                    <div class="form-group">
-                        <label>Password</label>
-                        <input type="password" name="password" class="form-control" required placeholder="Enter password">
-                    </div>
-                    <div class="form-group">
-                        <label>Role</label>
-                        <select name="role" class="form-control">
-                            <option value="Owner">Owner</option>
-                            <option value="MLT" selected>MLT</option>
-                            <option value="Phlebotomist">Phlebotomist</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Permissions (ignored if role is Owner - Owner always has full access)</label>
-                        {permission_checkboxes}
-                    </div>
-                    <button type="submit" class="submit-btn"><i class="fa-solid fa-check"></i> Create User</button>
-                </form>
-            </div>
-
-            <!-- Existing Users Table -->
-            <div class="card">
-                <h3><i class="fa-solid fa-users"></i> Existing Users</h3>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Username</th>
-                            <th>Role</th>
-                            <th>Permissions</th>
-                            <th style="text-align: center;">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {users_rows}
-                    </tbody>
-                </table>
-            </div>
+        <div class="mu-row">
+          <div class="mu-f"><label>Password</label>
+            <div class="mu-pw"><input class="mu-in" type="password" name="new_password" data-pw required autocomplete="new-password" placeholder="Min {MIN_PASSWORD_LEN} characters">
+              <button type="button" class="mu-eye" tabindex="-1"><i class="fa-regular fa-eye"></i></button></div>
+            <div class="mu-meter"><i></i></div></div>
+          <div class="mu-f"><label>Confirm Password</label>
+            <div class="mu-pw"><input class="mu-in" type="password" name="confirm_password" required autocomplete="new-password" placeholder="Re-type password">
+              <button type="button" class="mu-gen" title="Generate a strong password"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate</button></div></div>
         </div>
-    </body>
-    </html>
-    """
+        <div class="mu-f" style="margin-bottom:16px;"><label>Permissions</label>
+          {_perm_picker_html(set(), "nr")}</div>
+        <div class="mu-err"></div>
+        <button type="submit" class="mu-btn green"><i class="fa-solid fa-check"></i> Create User</button>
+      </form>
+    </div>"""
+
+    modal = f"""
+    <div class="mu-modal" id="muPwModal">
+      <div class="mu-mbox">
+        <h3><i class="fa-solid fa-key"></i> Change Password</h3>
+        <p>Set a new password for <b id="muPwName"></b>. They will be signed out everywhere.</p>
+        <form id="muPwForm" method="post" data-pwcheck>
+          <div class="mu-f" style="margin-bottom:12px;"><label>New Password</label>
+            <div class="mu-pw"><input class="mu-in" type="password" name="new_password" data-pw required autocomplete="new-password" placeholder="Min {MIN_PASSWORD_LEN} characters">
+              <button type="button" class="mu-eye" tabindex="-1"><i class="fa-regular fa-eye"></i></button></div>
+            <div class="mu-meter"><i></i></div></div>
+          <div class="mu-f"><label>Confirm Password</label>
+            <div class="mu-pw"><input class="mu-in" type="password" name="confirm_password" required autocomplete="new-password" placeholder="Re-type password">
+              <button type="button" class="mu-gen"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate</button></div></div>
+          <div class="mu-err" id="muPwErr"></div>
+          <div class="mu-mf"><button type="button" class="mu-btn gray" onclick="muClose()">Cancel</button>
+            <button type="submit" class="mu-btn"><i class="fa-solid fa-check"></i> Save Password</button></div>
+        </form>
+      </div>
+    </div>"""
+
+    staff = len(users) - n_owner
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lab System - Manage Users</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+{_MU_CSS}
+</head><body>
+<div class="mu">
+  {_user_banner_html(request)}
+  <div class="mu-top">
+    <div class="mu-stat"><b>{len(users)}</b><span>Total users</span></div>
+    <div class="mu-stat"><b>{n_owner}</b><span>Owners</span></div>
+    <div class="mu-stat"><b>{staff}</b><span>Staff</span></div>
+  </div>
+  <div class="mu-tools">
+    <input id="muSearch" class="mu-search" type="search" placeholder="Search users, roles or permissions..." autocomplete="off">
+    <a class="mu-btn green" href="#addUser"><i class="fa-solid fa-user-plus"></i> Add User</a>
+  </div>
+  <div class="mu-grid">{cards}</div>
+  {add_form}
+</div>
+{modal}
+{_MU_JS}
+</body></html>"""
+
+
+@app.post("/add-user")
+async def add_user(request: Request):
+    if not _can_manage_users_req(request):
+        return render_locked_page("Manage Users")
+
+    form_data = await request.form()
+    username = str(form_data.get("username", "")).strip()
+    password = str(form_data.get("new_password", form_data.get("password", "")))
+    confirm = form_data.get("confirm_password")
+    role = str(form_data.get("role", "")).strip()
+    selected_permissions = form_data.getlist("permissions")
+    permissions_str = ",".join(p for p in selected_permissions if p in PERMISSIONS)
+
+    def back(code):
+        return RedirectResponse(url=f"/manage-users?error={code}", status_code=303)
+
+    if not (username and password and role):
+        return back("missing_fields")
+    if username.lower() == PROTECTED_ADMIN_USERNAME:
+        return back("reserved_username")
+    if not re.fullmatch(r"[A-Za-z0-9._@\-]{3,40}", username):
+        return back("bad_username")
+    role = next((r for r in USER_ROLES if r.lower() == role.lower()), "")
+    if not role:
+        return back("bad_role")
+    if len(password) < MIN_PASSWORD_LEN:
+        return back("weak_password")
+    if confirm is not None and str(confirm) != password:
+        return back("password_mismatch")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = ? LIMIT 1", (username.lower(),))
+    if cursor.fetchone():
+        conn.close()
+        return back("duplicate_user")
+    cursor.execute(
+        "INSERT INTO users (username, password, role, permissions) VALUES (?, ?, ?, ?)",
+        (username, hash_password(password), role, permissions_str)
+    )
+    conn.commit()
+    conn.close()
+    return RedirectResponse(url="/manage-users?msg=user_created", status_code=303)
+
+
+@app.get("/edit-user/{user_id}", response_class=HTMLResponse)
+def edit_user_page(user_id: int, request: Request):
+    if not _can_manage_users_req(request):
+        return render_locked_page("Manage Users")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+    u = cursor.fetchone()
+    conn.close()
+    if not u:
+        return HTMLResponse("<h3>User not found.</h3><a href='/manage-users'>Back</a>", status_code=404)
+
+    u_name = str(_user_row_val(u, "username", ""))
+    if u_name.strip().lower() == PROTECTED_ADMIN_USERNAME:
+        return HTMLResponse(
+            "<h3>The primary administrator account cannot be edited.</h3><a href='/manage-users'>Back</a>",
+            status_code=403
+        )
+
+    u_role = str(_user_row_val(u, "role", "") or "MLT")
+    u_perms = {p for p in str(_user_row_val(u, "permissions", "")).split(",") if p}
+    role_options = "".join(
+        f'<option value="{r}"{" selected" if r.lower() == u_role.lower() else ""}>{r}</option>' for r in USER_ROLES
+    )
+    color = _AVATAR_COLORS[sum(ord(c) for c in u_name) % len(_AVATAR_COLORS)]
+
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lab System - Edit User</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+{_MU_CSS}
+</head><body>
+<div class="mu">
+  {_user_banner_html(request)}
+  <a href="/manage-users" class="mu-btn gray" style="margin-bottom:16px;"><i class="fa-solid fa-arrow-left"></i> All users</a>
+  <div class="mu-card">
+    <div class="mu-uh" style="margin-bottom:18px;">
+      <div class="mu-av" style="background:linear-gradient(160deg,{color},#0b1f4a);width:58px;height:58px;font-size:24px;">{html.escape((u_name[:1] or '?').upper())}</div>
+      <div><div class="mu-un" style="font-size:20px;">{html.escape(u_name)}</div><div class="mu-id">User #{user_id} &middot; edit role and permissions</div></div>
+    </div>
+    <form action="/edit-user/{user_id}" method="post">
+      <div class="mu-row"><div class="mu-f"><label for="er">Role</label>
+        <select class="mu-in" id="er" name="role">{role_options}</select></div></div>
+      <div class="mu-f" style="margin-bottom:16px;"><label>Permissions</label>
+        {_perm_picker_html(u_perms, "er")}</div>
+      <button type="submit" class="mu-btn green"><i class="fa-solid fa-check"></i> Save Changes</button>
+      <a href="/manage-users" class="mu-btn gray" style="margin-left:8px;">Cancel</a>
+    </form>
+  </div>
+  <div class="mu-card">
+    <h3><i class="fa-solid fa-key"></i> Change Password</h3>
+    <form action="/change-user-password/{user_id}?back=edit" method="post" data-pwcheck>
+      <div class="mu-row">
+        <div class="mu-f"><label>New Password</label>
+          <div class="mu-pw"><input class="mu-in" type="password" name="new_password" data-pw required autocomplete="new-password" placeholder="Min {MIN_PASSWORD_LEN} characters">
+            <button type="button" class="mu-eye" tabindex="-1"><i class="fa-regular fa-eye"></i></button></div>
+          <div class="mu-meter"><i></i></div></div>
+        <div class="mu-f"><label>Confirm Password</label>
+          <div class="mu-pw"><input class="mu-in" type="password" name="confirm_password" required autocomplete="new-password" placeholder="Re-type password">
+            <button type="button" class="mu-gen" title="Generate a strong password"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate</button></div></div>
+      </div>
+      <div class="mu-hint" style="margin:-6px 0 12px;">The user is signed out everywhere and must log in with the new password.</div>
+      <div class="mu-err"></div>
+      <button type="submit" class="mu-btn"><i class="fa-solid fa-key"></i> Update Password</button>
+    </form>
+  </div>
+</div>
+{_MU_JS}
+</body></html>"""
+
+
+@app.post("/edit-user/{user_id}")
+async def edit_user_post(user_id: int, request: Request):
+    if not _can_manage_users_req(request):
+        return render_locked_page("Manage Users")
+
+    form_data = await request.form()
+    role = next((r for r in USER_ROLES if r.lower() == str(form_data.get("role", "")).strip().lower()), "")
+    selected_permissions = form_data.getlist("permissions")
+    permissions_str = ",".join(p for p in selected_permissions if p in PERMISSIONS)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username FROM users WHERE id = ?", (user_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        return HTMLResponse("<h3>User not found.</h3><a href='/manage-users'>Back</a>", status_code=404)
+    target_username = str(_user_row_val(target, "username", "")).strip()
+    if target_username.lower() == PROTECTED_ADMIN_USERNAME:
+        conn.close()
+        return HTMLResponse(
+            "<h3>The primary administrator account cannot be modified.</h3><a href='/manage-users'>Back</a>",
+            status_code=403
+        )
+    if not role:
+        conn.close()
+        return RedirectResponse(url=f"/edit-user/{user_id}?error=bad_role", status_code=303)
+
+    # Do not let someone remove their own user-management access by accident.
+    me = (request.cookies.get("username", "") or "").strip().lower()
+    if me and me == target_username.lower() and role.lower() not in FULL_ACCESS_ROLES:
+        sel = set(permissions_str.split(","))
+        if not ({"manage_users", "can_manage_users"} & sel):
+            conn.close()
+            return RedirectResponse(url=f"/edit-user/{user_id}?error=self_lockout", status_code=303)
+
+    cursor.execute("UPDATE users SET role = ?, permissions = ? WHERE id = ?", (role, permissions_str, user_id))
+    conn.commit()
+    conn.close()
+    return RedirectResponse(url="/manage-users?msg=user_updated", status_code=303)
+
+
+@app.post("/change-user-password/{user_id}")
+async def change_user_password(user_id: int, request: Request):
+    if not _can_manage_users_req(request):
+        return render_locked_page("Manage Users")
+
+    form_data = await request.form()
+    new_pw = str(form_data.get("new_password", ""))
+    confirm = form_data.get("confirm_password")
+    back_edit = request.query_params.get("back") == "edit"
+
+    def back(code, ok=False):
+        base = f"/edit-user/{user_id}" if back_edit and not ok else "/manage-users"
+        key = "msg" if ok else "error"
+        return RedirectResponse(url=f"{base}?{key}={code}", status_code=303)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username FROM users WHERE id = ?", (user_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        return back("user_not_found")
+    target_username = str(_user_row_val(target, "username", "")).strip()
+    if target_username.lower() == PROTECTED_ADMIN_USERNAME:
+        conn.close()
+        return back("admin_protected")
+    if len(new_pw) < MIN_PASSWORD_LEN:
+        conn.close()
+        return back("weak_password")
+    if confirm is not None and str(confirm) != new_pw:
+        conn.close()
+        return back("password_mismatch")
+
+    cursor.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(new_pw), user_id))
+    conn.commit()
+    conn.close()
+    # Keep the admin's own session if they changed their own password.
+    me = (request.cookies.get("username", "") or "").strip().lower()
+    keep = (request.cookies.get("session_token", "") or "") if me == target_username.lower() else ""
+    _invalidate_user_sessions(target_username, keep_token=keep)
+    FAILED_LOGINS.pop((request.client.host if request.client else "unknown", target_username), None)
+    return back("password_changed", ok=True)
+
+
+def _delete_user_impl(user_id: int, request: Request):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username FROM users WHERE id = ?", (user_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        return RedirectResponse(url="/manage-users?error=user_not_found", status_code=303)
+    target_username = str(_user_row_val(target, "username", "")).strip()
+    if target_username.lower() == PROTECTED_ADMIN_USERNAME:
+        conn.close()
+        return RedirectResponse(url="/manage-users?error=cannot_delete_admin", status_code=303)
+    current_username = (request.cookies.get("username", "") or "").strip()
+    if current_username and target_username.lower() == current_username.lower():
+        conn.close()
+        return RedirectResponse(url="/manage-users?error=cannot_delete_self", status_code=303)
+    cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    _invalidate_user_sessions(target_username)
+    return RedirectResponse(url="/manage-users?msg=user_deleted", status_code=303)
+
+
+@app.post("/delete-user/{user_id}")
+async def delete_user_post(user_id: int, request: Request):
+    """Delete a user. POST only (a GET link could be triggered by any page
+    the admin visits). Needs database-verified manage-users permission and
+    refuses to delete the primary admin or the caller's own account."""
+    if not _can_manage_users_req(request):
+        return render_locked_page("Manage Users")
+    return _delete_user_impl(user_id, request)
+
+
+@app.get("/delete-user/{user_id}")
+def delete_user_get_legacy(user_id: int, request: Request):
+    """Old links no longer delete anything - they just return to the list."""
+    return RedirectResponse(url="/manage-users", status_code=303)
+
+
 
 # -------------------------------------------------------------
 # 2. REPORTS & ANALYTICS PAGE
@@ -5294,8 +5536,13 @@ def add_patient_page(request: Request, saved_id: int = None):
     cursor = conn.cursor()
     
     # 1. Fetch Tests (name වෙනුවට test_name දාලා ඇත)
-    cursor.execute("SELECT id, test_name, COALESCE(price, 0) FROM tests")
-    tests = cursor.fetchall()
+    try:
+        cursor.execute("SELECT id, test_name, COALESCE(price, 0), COALESCE(test_code, '') FROM tests")
+        tests = cursor.fetchall()
+    except Exception:
+        # Older database without a test_code column: show names only.
+        cursor.execute("SELECT id, test_name, COALESCE(price, 0), '' FROM tests")
+        tests = cursor.fetchall()
 
     # 2. Fetch Doctors from Database
     cursor.execute("SELECT code, name FROM doctors ORDER BY name")
@@ -5345,8 +5592,9 @@ def add_patient_page(request: Request, saved_id: int = None):
         center_options = '<option value="Main Branch">Main Branch</option>'
 
     test_checkboxes = "".join([f"""
-        <label class="test-item" data-name="{t[1].lower()}" data-label="{html.escape(t[1])}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-weight: normal; cursor: pointer; font-size: 14px;">
-            <input type="checkbox" name="test_ids" value="{t[0]}" style="width: 16px; height: 16px; accent-color: #0f4c81;"> <span>{t[1]}</span>
+        <label class="test-item" data-name="{html.escape((str(t[1]) + ' ' + str(t[3] or '')).lower(), quote=True)}" data-label="{html.escape(t[1])}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-weight: normal; cursor: pointer; font-size: 14px;">
+            <input type="checkbox" name="test_ids" value="{t[0]}" style="width: 16px; height: 16px; accent-color: #0f4c81;"> <span>{html.escape(str(t[1]))}</span>
+            <span class="tcode">{html.escape(str(t[3] or '').strip())}</span>
         </label>
     """ for t in tests])
 
@@ -5526,7 +5774,9 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 [data-theme="dark"] .pk-main small {{ color: #fcd34d; }}
 [data-theme="dark"] .pk-card.on {{ background: rgba(245,158,11,.26); }}
 .test-item.in-pkg {{ background: #fffbeb; }}
-.test-item .pk-badge {{ margin-left: auto; font-size: 11px; font-weight: 700; color: #b45309; white-space: nowrap; }}
+.test-item .tcode {{ margin-left: auto; font-size: 11.5px; font-weight: 800; color: var(--primary,#0f4c81); background: var(--primary-soft,#eaf2fb); border-radius: 6px; padding: 1px 8px; letter-spacing: .3px; }}
+.test-item .tcode:empty {{ visibility: hidden; padding: 0; width: 0; }}
+.test-item .pk-badge {{ margin-left: 8px; font-size: 11px; font-weight: 700; color: #b45309; white-space: nowrap; }}
 @media (max-width: 1400px) {{
     .reg-wrap {{ grid-template-columns: minmax(0,640px); justify-content: center; }}
     .reg-spacer {{ display: none; }}
@@ -5636,7 +5886,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 
                 <div class="form-group">
                     <label>Select Required Tests:</label>
-                    <input type="text" id="testSearchInput" class="test-search" placeholder="Type to search tests... (Enter = tick first match)" onkeyup="filterTests()" autocomplete="off">
+                    <input type="text" id="testSearchInput" class="test-search" placeholder="Search by test name or code... (Enter = tick first match)" onkeyup="filterTests()" autocomplete="off">
                     <div class="test-box" id="testContainer">
                         {test_checkboxes}
                     </div>
