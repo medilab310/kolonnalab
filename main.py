@@ -4646,6 +4646,624 @@ def delete_user_get_legacy(user_id: int, request: Request):
 
 
 
+# =============================================================
+# TEST PRICE LIST (smart): inline add/edit prices, bulk adjust,
+# printable layouts. Saved prices are what Billing and new
+# registrations use (tests.price).
+# =============================================================
+def _ensure_price_history_table(cursor) -> None:
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS test_price_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            test_id INTEGER NOT NULL,
+            old_price REAL,
+            new_price REAL,
+            changed_by TEXT,
+            changed_at TEXT
+        )
+    """)
+
+
+def _render_pricelist_page(request: Request):
+    import json as _json
+    can_edit = bool(user_can(request, "manage_tests") or user_can(request, "add_test"))
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT id, COALESCE(test_code, ''), COALESCE(test_name, ''), COALESCE(department, ''), "
+            "COALESCE(specimen, ''), COALESCE(price, 0) FROM tests "
+            "ORDER BY LOWER(COALESCE(department, '')), LOWER(test_name)"
+        )
+        rows = cursor.fetchall()
+    finally:
+        conn.close()
+    data = [{"id": r[0], "code": str(r[1]).strip(), "name": str(r[2]).strip(),
+             "dept": (str(r[3]).strip() or "General"), "spec": str(r[4]).strip(),
+             "price": float(r[5] or 0)} for r in rows]
+    payload = _json.dumps(data).replace("</", "<\\/")
+    page = _PRICELIST_TEMPLATE
+    page = page.replace("__DATA__", payload)
+    page = page.replace("__CAN_EDIT__", "true" if can_edit else "false")
+    page = page.replace("__TODAY__", now_colombo().strftime("%d/%m/%Y"))
+    return HTMLResponse(page)
+
+
+@app.post("/api/update-test-prices")
+async def api_update_test_prices(request: Request):
+    if not (user_can(request, "manage_tests") or user_can(request, "add_test")):
+        return JSONResponse({"ok": False, "error": "You do not have permission to change prices."}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Invalid request."}, status_code=400)
+    changes = body.get("changes") if isinstance(body, dict) else None
+    freeze = bool(body.get("freeze_existing")) if isinstance(body, dict) else False
+    if not isinstance(changes, list) or not changes:
+        return JSONResponse({"ok": False, "error": "No changes to save."}, status_code=400)
+    if len(changes) > 2000:
+        return JSONResponse({"ok": False, "error": "Too many changes at once."}, status_code=400)
+
+    clean = []
+    for ch in changes:
+        try:
+            tid = int(ch.get("id"))
+            price = round(float(ch.get("price")), 2)
+        except (TypeError, ValueError, AttributeError):
+            return JSONResponse({"ok": False, "error": "Invalid price value."}, status_code=400)
+        if not (price == price) or price < 0 or price > 10_000_000:
+            return JSONResponse({"ok": False, "error": "Prices must be between 0 and 10,000,000."}, status_code=400)
+        clean.append((tid, price))
+
+    user = (request.cookies.get("username", "") or "").strip()
+    now_iso = now_colombo().isoformat(timespec="seconds")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    updated = 0
+    try:
+        _ensure_price_history_table(cursor)
+        try:
+            _ensure_package_tables(cursor)   # guarantees patient_assigned_tests.price_override
+        except Exception:
+            pass
+        for tid, price in clean:
+            cursor.execute("SELECT COALESCE(price, 0) FROM tests WHERE id = ?", (tid,))
+            row = cursor.fetchone()
+            if not row:
+                continue
+            old = float(row[0] or 0)
+            if abs(old - price) < 0.005:
+                continue
+            if freeze:
+                # Keep earlier patients at the price they were registered with.
+                cursor.execute(
+                    "UPDATE patient_assigned_tests SET price_override = ? "
+                    "WHERE test_id = ? AND price_override IS NULL", (old, tid))
+            cursor.execute("UPDATE tests SET price = ? WHERE id = ?", (price, tid))
+            cursor.execute(
+                "INSERT INTO test_price_history (test_id, old_price, new_price, changed_by, changed_at) VALUES (?, ?, ?, ?, ?)",
+                (tid, old, price, user, now_iso))
+            updated += 1
+        conn.commit()
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        return JSONResponse({"ok": False, "error": f"Could not save prices: {exc}"}, status_code=500)
+    conn.close()
+    return JSONResponse({"ok": True, "updated": updated})
+
+
+_PRICELIST_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lab System - Test Price List</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+.pl{--p:var(--primary,#0f4c81);--plc:var(--card,#fff);--tx:var(--text,#1e293b);--mu:var(--muted,#64748b);--bd:var(--border,#dbe4f0);--soft:var(--primary-soft,#eaf2fb);
+ max-width:1250px;margin:0 auto;padding:4px 4px 50px;color:var(--tx);font-family:'Segoe UI',system-ui,Arial,sans-serif;}
+.pl *{box-sizing:border-box;}
+.pl-tools{background:linear-gradient(160deg,var(--plc),var(--soft));border:1px solid var(--bd);border-bottom:5px solid rgba(15,76,129,.22);border-radius:18px;padding:16px;margin-bottom:16px;
+ box-shadow:0 18px 28px -14px rgba(15,61,110,.3),inset 0 1px 0 rgba(255,255,255,.7);}
+.pl-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+.pl-row+.pl-row{margin-top:12px;padding-top:12px;border-top:1px dashed var(--bd);}
+.pl-in,.pl-sel{height:40px;border:1px solid var(--bd);border-radius:11px;padding:0 12px;font-size:14px;background:var(--plc);color:var(--tx);outline:none;font-family:inherit;box-shadow:inset 0 2px 4px rgba(15,23,42,.07);}
+.pl-in:focus,.pl-sel:focus{border-color:var(--p);box-shadow:0 0 0 3px rgba(15,76,129,.15);}
+.pl-search{flex:1;min-width:220px;}
+.pl-btn{height:40px;border:0;border-radius:11px;padding:0 16px;font-weight:800;font-size:13.5px;cursor:pointer;color:#fff;font-family:inherit;display:inline-flex;align-items:center;gap:7px;
+ background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 4px 0 #0a3560,0 7px 12px rgba(15,76,129,.28);transition:.1s;}
+.pl-btn:active{transform:translateY(4px);box-shadow:0 0 0 #0a3560;}
+.pl-btn.green{background:linear-gradient(180deg,#22c55e,#15803d);box-shadow:0 4px 0 #0f5c2c,0 7px 12px rgba(22,163,74,.28);}
+.pl-btn.gray{background:linear-gradient(180deg,#f8fafc,#e2e8f0);color:#334155;box-shadow:0 4px 0 #b6c2d4,0 7px 10px rgba(15,23,42,.1);}
+.pl-btn.amber{background:linear-gradient(180deg,#fbbf24,#d97706);box-shadow:0 4px 0 #92400e,0 7px 12px rgba(217,119,6,.3);}
+.pl-btn:disabled{opacity:.5;cursor:not-allowed;}
+.pl-chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--tx);cursor:pointer;user-select:none;}
+.pl-lab{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--mu);}
+.pl-stats{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto;}
+.pl-pill{background:var(--plc);border:1px solid var(--bd);border-radius:99px;padding:5px 12px;font-size:12px;font-weight:800;color:var(--mu);box-shadow:0 2px 0 var(--bd);}
+.pl-pill b{color:var(--p);} .pl-pill.warn b{color:#d97706;} .pl-pill.chg b{color:#dc2626;}
+.pl-note{font-size:12px;color:var(--mu);margin-top:10px;}
+.pl-sheet{background:var(--plc);border:1px solid var(--bd);border-radius:18px;padding:22px;box-shadow:0 18px 28px -16px rgba(15,61,110,.3);}
+.pl-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid var(--p);padding-bottom:10px;margin-bottom:14px;}
+.pl-head h2{margin:0;font-size:22px;color:var(--p);letter-spacing:.3px;} .pl-head small{color:var(--mu);font-weight:700;}
+.pl-head .lab{font-weight:800;color:var(--tx);text-align:right;}
+.pl-cols{display:grid;gap:22px;align-items:start;} .pl-cols.two{grid-template-columns:1fr 1fr;}
+table.plt{width:100%;border-collapse:collapse;font-size:var(--fs,13.5px);}
+.plt th{text-align:left;padding:8px 8px;font-size:.85em;text-transform:uppercase;letter-spacing:.4px;color:var(--mu);border-bottom:2px solid var(--bd);background:var(--soft);position:sticky;top:0;}
+.plt td{padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:middle;}
+.plt td.n{color:var(--mu);width:38px;} .plt td.c{font-weight:800;color:var(--p);white-space:nowrap;} .plt td.nm{font-weight:700;}
+.plt th.pr,.plt td.pr{text-align:right;white-space:nowrap;width:150px;}
+.plt tr.g td{background:linear-gradient(90deg,var(--soft),transparent);font-weight:800;color:var(--p);text-transform:uppercase;font-size:.85em;letter-spacing:.5px;padding:8px;border-bottom:1px solid var(--p);}
+.plt tr.unset td.pr .pin{border-color:#f59e0b;background:#fffbeb;}
+.plt tr.chg td.pr .pin{border-color:#dc2626;background:#fef2f2;font-weight:800;}
+.pin{width:120px;height:32px;text-align:right;border:1px solid var(--bd);border-radius:8px;padding:0 8px;font-size:1em;font-weight:700;background:var(--plc);color:var(--tx);outline:none;font-family:inherit;box-shadow:inset 0 2px 3px rgba(15,23,42,.08);}
+.pin:focus{border-color:var(--p);box-shadow:0 0 0 3px rgba(15,76,129,.15);}
+.pin[readonly]{background:transparent;border-color:transparent;box-shadow:none;}
+.pv{display:none;}
+.pl-empty{padding:30px;text-align:center;color:var(--mu);}
+.pl-toast{position:fixed;right:20px;bottom:20px;z-index:99999;padding:12px 18px;border-radius:12px;font-weight:800;color:#fff;box-shadow:0 12px 26px rgba(0,0,0,.3);display:none;max-width:360px;}
+.pl-toast.ok{background:linear-gradient(180deg,#22c55e,#15803d);} .pl-toast.err{background:linear-gradient(180deg,#ef4444,#b91c1c);}
+.pl-fs-s{--fs:12px;} .pl-fs-m{--fs:13.5px;} .pl-fs-l{--fs:15.5px;}
+@media(max-width:900px){.pl-cols.two{grid-template-columns:1fr;} .pl-stats{margin-left:0;}}
+@page{size:A4;margin:12mm;}
+@media print{
+ .ms-page-titlebar,.no-print,.pl-tools,.pl-toast{display:none !important;}
+ .pl{max-width:none;padding:0;} .pl-sheet{border:0;box-shadow:none;padding:0;border-radius:0;}
+ .pin{display:none !important;} .pv{display:inline !important;font-weight:700;}
+ .plt th{position:static;background:#eee !important;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+ .plt td{border-bottom:.5px solid #999;color:#000;padding:3px 6px;} .plt tr{page-break-inside:avoid;break-inside:avoid;}
+ .plt thead{display:table-header-group;}
+ .plt tr.g td{background:#f3f3f3 !important;color:#000;border-bottom:1px solid #000;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+ .plt td.c{color:#000;} .pl-head h2{color:#000;} .pl-head{border-bottom:2px solid #000;}
+ .plt tr.unset .pv{color:#999;}
+}
+</style></head><body>
+<div class="pl" id="pl">
+ <div class="pl-tools no-print">
+  <div class="pl-row">
+   <input id="q" class="pl-in pl-search" type="search" placeholder="Search test name or code..." autocomplete="off">
+   <select id="dept" class="pl-sel"><option value="">All departments</option></select>
+   <label class="pl-chk"><input type="checkbox" id="onlyUnset"> Only without price</label>
+   <div class="pl-stats">
+    <span class="pl-pill">Tests <b id="sTotal">0</b></span>
+    <span class="pl-pill">Showing <b id="sShow">0</b></span>
+    <span class="pl-pill warn">No price <b id="sUnset">0</b></span>
+    <span class="pl-pill chg">Changed <b id="sChg">0</b></span>
+   </div>
+  </div>
+  <div class="pl-row" id="editRow">
+   <span class="pl-lab">Bulk adjust (shown tests):</span>
+   <select id="bOp" class="pl-sel"><option value="inc">Increase</option><option value="dec">Decrease</option></select>
+   <input id="bVal" class="pl-in" type="number" min="0" step="0.01" placeholder="Amount" style="width:110px;">
+   <select id="bType" class="pl-sel"><option value="pct">%</option><option value="rs">Rs.</option></select>
+   <select id="bRound" class="pl-sel"><option value="0">No rounding</option><option value="5">Round to 5</option><option value="10">Round to 10</option><option value="50">Round to 50</option></select>
+   <button class="pl-btn gray" id="bApply" type="button"><i class="fa-solid fa-wand-magic-sparkles"></i> Apply</button>
+   <button class="pl-btn gray" id="bReset" type="button"><i class="fa-solid fa-rotate-left"></i> Undo changes</button>
+   <span style="flex:1"></span>
+   <label class="pl-chk" title="Patients already registered keep the price they were registered with. New registrations and billing for new patients use the new price."><input type="checkbox" id="freeze" checked> Keep old price for existing patients</label>
+   <button class="pl-btn green" id="save" type="button" disabled><i class="fa-solid fa-floppy-disk"></i> Save prices</button>
+  </div>
+  <div class="pl-row">
+   <span class="pl-lab">Print layout:</span>
+   <label class="pl-chk"><input type="checkbox" id="oGroup" checked> Group by department</label>
+   <label class="pl-chk"><input type="checkbox" id="oCode" checked> Code</label>
+   <label class="pl-chk"><input type="checkbox" id="oDept"> Department column</label>
+   <label class="pl-chk"><input type="checkbox" id="oSpec"> Specimen</label>
+   <select id="oCols" class="pl-sel"><option value="1">1 column</option><option value="2">2 columns</option></select>
+   <select id="oFs" class="pl-sel"><option value="s">Small text</option><option value="m" selected>Medium text</option><option value="l">Large text</option></select>
+   <span style="flex:1"></span>
+   <button class="pl-btn" id="print" type="button"><i class="fa-solid fa-print"></i> Print / Save PDF</button>
+  </div>
+  <div class="pl-note" id="note"></div>
+ </div>
+ <div class="pl-sheet pl-fs-m" id="sheet">
+  <div class="pl-head"><div><h2>Test Price List</h2><small>As of __TODAY__</small></div><div class="lab">KOLONNA LABORATORY</div></div>
+  <div id="cols" class="pl-cols"></div>
+ </div>
+</div>
+<div class="pl-toast" id="toast"></div>
+<script>
+(function(){
+ var TESTS=__DATA__, CAN_EDIT=__CAN_EDIT__;
+ var orig={}, cur={}, $=function(i){return document.getElementById(i);};
+ TESTS.forEach(function(t){orig[t.id]=t.price;cur[t.id]=t.price;});
+ var fmt=function(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
+ var depts=Array.from(new Set(TESTS.map(function(t){return t.dept;}))).sort();
+ depts.forEach(function(d){var o=document.createElement('option');o.value=d;o.textContent=d;$('dept').appendChild(o);});
+ $('sTotal').textContent=TESTS.length;
+ if(!CAN_EDIT){$('editRow').style.display='none';$('note').textContent='You can view and print the price list. Ask an administrator for the Manage Tests permission to change prices.';}
+ else $('note').textContent='Saved prices are used by Billing and by every new registration straight away. Tests highlighted in amber have no price yet - type one in.';
+ function toast(msg,kind){var t=$('toast');t.className='pl-toast '+kind;t.textContent=msg;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none';},4200);}
+ function filtered(){
+  var q=$('q').value.trim().toLowerCase(),d=$('dept').value,u=$('onlyUnset').checked;
+  return TESTS.filter(function(t){
+   if(d&&t.dept!==d)return false; if(u&&!(Number(cur[t.id])>0))return false;
+   return !q||(t.name+' '+t.code+' '+t.dept).toLowerCase().indexOf(q)>-1;
+  });
+ }
+ function changedList(){return TESTS.filter(function(t){return Math.abs(Number(cur[t.id])-Number(orig[t.id]))>=0.005;});}
+ function stats(shown){
+  $('sShow').textContent=shown; $('sUnset').textContent=TESTS.filter(function(t){return !(Number(cur[t.id])>0);}).length;
+  var c=changedList().length; $('sChg').textContent=c; $('save').disabled=!(CAN_EDIT&&c>0);
+ }
+ function buildTable(items,startNo){
+  var group=$('oGroup').checked,showCode=$('oCode').checked,showDept=$('oDept').checked&&!group,showSpec=$('oSpec').checked;
+  var tb=document.createElement('table'); tb.className='plt';
+  var h='<thead><tr><th>#</th>'+(showCode?'<th>Code</th>':'')+'<th>Test name</th>'+(showDept?'<th>Department</th>':'')+(showSpec?'<th>Specimen</th>':'')+'<th class="pr">Price (Rs.)</th></tr></thead><tbody></tbody>';
+  tb.innerHTML=h; var body=tb.querySelector('tbody'), span=2+(showCode?1:0)+(showDept?1:0)+(showSpec?1:0), n=startNo;
+  items.forEach(function(it){
+   var tr=document.createElement('tr');
+   if(it.h){tr.className='g';var td=document.createElement('td');td.colSpan=span+1;td.textContent=it.h;tr.appendChild(td);body.appendChild(tr);return;}
+   var t=it.t; n++;
+   var price=Number(cur[t.id]), unset=!(price>0), chg=Math.abs(price-Number(orig[t.id]))>=0.005;
+   tr.className=(unset?'unset ':'')+(chg?'chg':''); tr.setAttribute('data-id',t.id);
+   var cells='<td class="n">'+n+'</td>'+(showCode?'<td class="c"></td>':'')+'<td class="nm"></td>'+(showDept?'<td class="d"></td>':'')+(showSpec?'<td class="s"></td>':'')+'<td class="pr"></td>';
+   tr.innerHTML=cells;
+   var tds=tr.children,i=1;
+   if(showCode){tds[i].textContent=t.code||'-';i++;}
+   tds[i].textContent=t.name;i++;
+   if(showDept){tds[i].textContent=t.dept;i++;}
+   if(showSpec){tds[i].textContent=t.spec||'-';i++;}
+   var pc=tds[i]; var inp=document.createElement('input'); inp.type='number'; inp.className='pin'; inp.min='0'; inp.step='0.01'; inp.setAttribute('data-id',t.id);
+   inp.value=unset&&!chg?'':price; inp.placeholder=unset?'Set price':''; if(!CAN_EDIT)inp.readOnly=true;
+   var pv=document.createElement('span'); pv.className='pv'; pv.textContent=unset?'-':fmt(price);
+   inp.addEventListener('input',function(){
+    var v=parseFloat(inp.value); cur[t.id]=isNaN(v)||v<0?0:v;
+    var c=Math.abs(cur[t.id]-orig[t.id])>=0.005; tr.classList.toggle('chg',c); tr.classList.toggle('unset',!(cur[t.id]>0));
+    pv.textContent=cur[t.id]>0?fmt(cur[t.id]):'-'; stats(Number($('sShow').textContent));
+   });
+   inp.addEventListener('keydown',function(e){
+    if(e.key==='Enter'){e.preventDefault();var all=Array.from(document.querySelectorAll('.pin'));var nx=all[all.indexOf(inp)+1];if(nx){nx.focus();nx.select();}}
+    if(e.key==='Escape'){inp.value=orig[t.id]>0?orig[t.id]:'';inp.dispatchEvent(new Event('input'));}
+   });
+   inp.addEventListener('focus',function(){inp.select();});
+   pc.appendChild(inp); pc.appendChild(pv); body.appendChild(tr);
+  });
+  return tb;
+ }
+ function render(){
+  var list=filtered(), group=$('oGroup').checked, items=[], last=null;
+  list.forEach(function(t){ if(group&&t.dept!==last){items.push({h:t.dept});last=t.dept;} items.push({t:t}); });
+  var cols=$('cols'); cols.innerHTML='';
+  var two=$('oCols').value==='2'&&items.length>8; cols.className='pl-cols'+(two?' two':'');
+  $('sheet').className='pl-sheet pl-fs-'+$('oFs').value;
+  if(!items.length){cols.innerHTML='<div class="pl-empty">No tests match.</div>';}
+  else if(!two){cols.appendChild(buildTable(items,0));}
+  else{
+   var mid=Math.ceil(items.length/2); if(items[mid-1].h)mid--;
+   var a=items.slice(0,mid), b=items.slice(mid);
+   if(group&&b.length&&!b[0].h){var g=null;for(var i=mid-1;i>=0;i--){if(items[i].h){g=items[i].h;break;}} if(g)b.unshift({h:g+' (cont.)'});}
+   var cnt=a.filter(function(x){return x.t;}).length;
+   cols.appendChild(buildTable(a,0)); cols.appendChild(buildTable(b,cnt));
+  }
+  stats(list.length);
+ }
+ ['q','dept','onlyUnset','oGroup','oCode','oDept','oSpec','oCols','oFs'].forEach(function(id){$(id).addEventListener(id==='q'?'input':'change',render);});
+ $('bApply').onclick=function(){
+  var v=parseFloat($('bVal').value); if(isNaN(v)||v<=0){toast('Enter an amount first.','err');return;}
+  var op=$('bOp').value==='inc'?1:-1, pct=$('bType').value==='pct', r=parseFloat($('bRound').value), n=0;
+  filtered().forEach(function(t){
+   var p=Number(cur[t.id]); if(!(p>0))return;
+   var np=pct?p*(1+op*v/100):p+op*v; if(r>0)np=Math.round(np/r)*r; np=Math.max(0,Math.round(np*100)/100); cur[t.id]=np; n++;
+  });
+  render(); toast(n+' price(s) adjusted - review, then press Save prices.','ok');
+ };
+ $('bReset').onclick=function(){TESTS.forEach(function(t){cur[t.id]=orig[t.id];});render();};
+ $('save').onclick=function(){
+  var ch=changedList(); if(!ch.length)return;
+  var zero=ch.filter(function(t){return !(cur[t.id]>0);}).length;
+  if(!confirm('Save '+ch.length+' price change(s)?'+(zero?'\n'+zero+' test(s) will be saved with no price (0).':'')))return;
+  $('save').disabled=true;
+  fetch('/api/update-test-prices',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+   body:JSON.stringify({freeze_existing:$('freeze').checked,changes:ch.map(function(t){return {id:t.id,price:cur[t.id]};})})})
+  .then(function(r){return r.json().catch(function(){return {ok:false,error:'Unexpected response'};});})
+  .then(function(d){
+   if(d.ok){ch.forEach(function(t){orig[t.id]=cur[t.id];t.price=cur[t.id];});render();toast('Saved '+d.updated+' price(s). Billing now uses them.','ok');}
+   else{toast(d.error||'Could not save.','err');stats(Number($('sShow').textContent));}
+  }).catch(function(){toast('Network error - nothing was saved.','err');stats(Number($('sShow').textContent));});
+ };
+ $('print').onclick=function(){ if(changedList().length&&!confirm('You have unsaved price changes. The printout will show the typed (unsaved) prices. Print anyway?'))return; window.print(); };
+ window.addEventListener('beforeunload',function(e){if(changedList().length){e.preventDefault();e.returnValue='';}});
+ render();
+})();
+</script>
+</body></html>
+"""
+
+
+
+# =============================================================
+# TEST-WISE COUNT (Reports & Analytics): every test with how many
+# times it was performed, and a complete per-test detail view.
+# =============================================================
+def _render_test_count_page(request: Request):
+    import json as _json
+    qp = request.query_params
+    preset = (qp.get("preset") or "").strip()
+    start_date = (qp.get("start_date") or "").strip()
+    end_date = (qp.get("end_date") or "").strip()
+    doctor = (qp.get("doctor") or "all").strip() or "all"
+    center = (qp.get("center") or "all").strip() or "all"
+    today = now_colombo().date()
+    if not preset and not start_date and not end_date:
+        preset = "this_month"
+        start_date, end_date = today.replace(day=1).isoformat(), today.isoformat()
+    if preset == "all":
+        start_date = end_date = ""
+
+    where = "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0)"
+    params = []
+    if start_date and end_date:
+        where += " AND date(p.created_at) BETWEEN ? AND ?"
+        params += [start_date, end_date]
+    if doctor != "all":
+        where += " AND p.doctor = ?"
+        params.append(doctor)
+    if center != "all":
+        where += " AND COALESCE(p.center, p.collecting_center) = ?"
+        params.append(center)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    rows, doctors, centers, error = [], [], [], ""
+    try:
+        cursor.execute("SELECT code, name FROM doctors ORDER BY name")
+        doctors = [[str(r[0]), str(r[1] or r[0])] for r in cursor.fetchall()]
+        cursor.execute("""
+            SELECT DISTINCT COALESCE(p.center, p.collecting_center) FROM patients p
+            WHERE COALESCE(p.center, p.collecting_center) IS NOT NULL ORDER BY 1
+        """)
+        centers = [str(r[0]) for r in cursor.fetchall() if r[0]]
+        cursor.execute(f"""
+            SELECT t.id, COALESCE(t.test_code, ''), t.test_name, COALESCE(t.department, ''),
+                   COALESCE(pat.price_override, t.price, 0),
+                   p.id, p.title, p.name, p.age_years, p.gender, p.phone, p.created_at, p.manual_bill_no,
+                   COALESCE(d.name, p.doctor, 'Not Specified'),
+                   COALESCE(p.center, p.collecting_center, 'Main Branch'),
+                   CASE WHEN pat.saved_at IS NOT NULL THEN 1 ELSE 0 END
+            FROM patients p
+            JOIN patient_assigned_tests pat ON pat.patient_id = p.id
+            JOIN tests t ON t.id = pat.test_id
+            LEFT JOIN doctors d ON d.code = p.doctor
+            {where}
+            ORDER BY p.created_at DESC, p.id DESC
+        """, params)
+        for r in cursor.fetchall():
+            created = str(r[11] or "").replace("T", " ")
+            pid = int(r[5])
+            ref = f"PRI-{pid:04d}" + (f" / {r[12]}" if r[12] else "")
+            rows.append({
+                "tid": r[0], "code": str(r[1]).strip(), "test": str(r[2] or "").strip(),
+                "dept": str(r[3]).strip() or "General", "price": float(r[4] or 0),
+                "pid": pid, "ref": ref, "patient": f"{r[6] or ''} {r[7] or ''}".strip(),
+                "age": r[8] if r[8] not in (None, "") else "", "gender": str(r[9] or ""), "phone": str(r[10] or ""),
+                "date": created[:10], "time": created[11:16],
+                "doctor": str(r[13] or ""), "center": str(r[14] or ""), "done": int(r[15] or 0),
+            })
+    except Exception as exc:
+        error = str(exc)
+    finally:
+        conn.close()
+
+    payload = _json.dumps({"rows": rows, "doctors": doctors, "centers": centers,
+                           "f": {"preset": preset, "start": start_date, "end": end_date, "doctor": doctor, "center": center},
+                           "error": error, "today": today.isoformat()}).replace("</", "<\\/")
+    return HTMLResponse(_TESTCOUNT_TEMPLATE.replace("__DATA__", payload))
+
+
+_TESTCOUNT_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lab System - Test-wise Count</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+.tc{--p:var(--primary,#0f4c81);--tcc:var(--card,#fff);--tx:var(--text,#1e293b);--mu:var(--muted,#64748b);--bd:var(--border,#dbe4f0);--soft:var(--primary-soft,#eaf2fb);
+ max-width:1350px;margin:0 auto;padding:4px 4px 40px;color:var(--tx);font-family:'Segoe UI',system-ui,Arial,sans-serif;}
+.tc *{box-sizing:border-box;}
+.card3d{background:linear-gradient(160deg,var(--tcc),var(--soft));border:1px solid var(--bd);border-bottom:5px solid rgba(15,76,129,.22);border-radius:18px;
+ box-shadow:0 18px 28px -14px rgba(15,61,110,.3),inset 0 1px 0 rgba(255,255,255,.7);}
+.tc-filter{padding:14px 16px;margin-bottom:16px;}
+.tc-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;}
+.tc-row+.tc-row{margin-top:12px;}
+.tc-f{display:flex;flex-direction:column;gap:4px;} .tc-f label{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--mu);}
+.tc-in,.tc-sel{height:40px;border:1px solid var(--bd);border-radius:11px;padding:0 12px;font-size:14px;background:var(--tcc);color:var(--tx);outline:none;font-family:inherit;box-shadow:inset 0 2px 4px rgba(15,23,42,.07);}
+.tc-in:focus,.tc-sel:focus{border-color:var(--p);box-shadow:0 0 0 3px rgba(15,76,129,.15);}
+.chips{display:flex;gap:7px;flex-wrap:wrap;}
+.chip{border:0;border-radius:99px;padding:7px 13px;font-weight:800;font-size:12.5px;cursor:pointer;color:#0f3d6e;font-family:inherit;background:linear-gradient(180deg,#fff,#e2e8f0);box-shadow:0 3px 0 #b6c2d4;}
+.chip.on{color:#fff;background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 3px 0 #0a3560;}
+.chip:active{transform:translateY(3px);box-shadow:none;}
+.btn{height:40px;border:0;border-radius:11px;padding:0 16px;font-weight:800;font-size:13.5px;cursor:pointer;color:#fff;font-family:inherit;display:inline-flex;align-items:center;gap:7px;background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 4px 0 #0a3560,0 7px 12px rgba(15,76,129,.28);}
+.btn:active{transform:translateY(4px);box-shadow:0 0 0 #0a3560;}
+.btn.green{background:linear-gradient(180deg,#22c55e,#15803d);box-shadow:0 4px 0 #0f5c2c,0 7px 12px rgba(22,163,74,.28);}
+.btn.gray{background:linear-gradient(180deg,#f8fafc,#e2e8f0);color:#334155;box-shadow:0 4px 0 #b6c2d4;}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:16px;perspective:1200px;}
+.kpi{padding:14px 18px;transform:rotateX(3deg);transition:.2s;} .kpi:hover{transform:rotateX(0) translateY(-4px);}
+.kpi b{display:block;font-size:26px;color:var(--p);font-weight:800;line-height:1.15;word-break:break-word;} .kpi span{font-size:11.5px;font-weight:800;color:var(--mu);text-transform:uppercase;letter-spacing:.5px;}
+.kpi small{display:block;color:var(--mu);font-size:12px;margin-top:2px;}
+.split{display:grid;grid-template-columns:380px minmax(0,1fr);gap:18px;align-items:start;}
+@media(max-width:1000px){.split{grid-template-columns:1fr;}}
+.list{padding:12px;position:sticky;top:8px;max-height:calc(100vh - 30px);display:flex;flex-direction:column;}
+.list-tools{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;} .list-tools .tc-in{flex:1;min-width:120px;} .list-tools .tc-sel{width:100%;}
+.items{overflow-y:auto;display:grid;gap:8px;padding:2px 4px 8px 2px;}
+.it{display:block;width:100%;text-align:left;border:1px solid var(--bd);border-bottom:4px solid #cbd5e1;border-radius:13px;padding:10px 12px;cursor:pointer;background:linear-gradient(180deg,var(--tcc),#f1f5f9);color:var(--tx);font-family:inherit;transition:transform .12s,box-shadow .12s;box-shadow:0 6px 10px -6px rgba(15,23,42,.25);}
+.it:hover{transform:translateY(-2px);}
+.it.on{border-color:#2563eb;border-bottom-color:#1d4ed8;background:linear-gradient(180deg,#eff6ff,#dbeafe);}
+.it-h{display:flex;align-items:center;gap:8px;} .it-n{font-weight:800;font-size:13.5px;flex:1;min-width:0;} .it-c{font-weight:800;font-size:18px;color:var(--p);}
+.it-code{font-size:10.5px;font-weight:800;background:var(--soft);color:var(--p);border-radius:6px;padding:1px 7px;}
+.it-s{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mu);margin-top:3px;}
+.bar{height:5px;border-radius:99px;background:#e2e8f0;margin-top:6px;overflow:hidden;} .bar i{display:block;height:100%;background:linear-gradient(90deg,#60a5fa,#2563eb);border-radius:99px;}
+.detail{padding:18px;min-height:300px;}
+.dh{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;justify-content:space-between;margin-bottom:12px;}
+.dh h2{margin:0;font-size:21px;color:var(--p);} .dh small{color:var(--mu);font-weight:700;}
+.mini{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px;}
+.mini div{border:1px solid var(--bd);border-radius:12px;padding:9px 12px;background:var(--tcc);box-shadow:inset 0 -3px 0 rgba(15,76,129,.1);} .mini b{display:block;font-size:17px;color:var(--p);} .mini span{font-size:11px;color:var(--mu);font-weight:800;text-transform:uppercase;}
+.trend{display:flex;align-items:flex-end;gap:3px;height:70px;padding:6px 4px 0;border:1px dashed var(--bd);border-radius:12px;margin-bottom:14px;overflow-x:auto;}
+.trend i{flex:1 0 8px;max-width:26px;min-height:3px;border-radius:4px 4px 0 0;background:linear-gradient(180deg,#60a5fa,#2563eb);position:relative;}
+.dt-tools{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;align-items:center;} .dt-tools .tc-in{flex:1;min-width:180px;}
+.dt-wrap{overflow-x:auto;}
+table.dt{width:100%;border-collapse:collapse;font-size:13px;}
+.dt th{text-align:left;padding:9px 10px;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--mu);background:var(--soft);border-bottom:2px solid var(--bd);white-space:nowrap;cursor:pointer;user-select:none;}
+.dt th:hover{color:var(--p);} .dt td{padding:8px 10px;border-bottom:1px solid var(--bd);vertical-align:middle;}
+.dt td.r,.dt th.r{text-align:right;} .dt td.nm{font-weight:700;}
+.dt tfoot td{font-weight:800;background:var(--soft);border-top:2px solid var(--bd);}
+.tag{display:inline-block;border-radius:99px;padding:2px 9px;font-size:11px;font-weight:800;} .tag.ok{background:#dcfce7;color:#166534;} .tag.pend{background:#fef3c7;color:#92400e;}
+.empty{padding:40px;text-align:center;color:var(--mu);}
+.err{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:12px;font-weight:700;margin-bottom:14px;}
+.printonly{display:none;}
+@page{size:A4;margin:12mm;}
+@media print{
+ .ms-page-titlebar,.noprint,.tc-filter,.kpis,.list{display:none !important;}
+ .tc{max-width:none;padding:0;} .split{display:block;} .card3d{border:0;box-shadow:none;background:none;border-radius:0;}
+ .printonly{display:block;} .detail{padding:0;} body.ps .detail{display:none !important;} body.pd #psum{display:none !important;}
+ .dt th{background:#eee !important;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact;} .dt td{border-bottom:.5px solid #999;padding:3px 6px;color:#000;} .dt tr{break-inside:avoid;}
+ .dt thead{display:table-header-group;} .mini div{box-shadow:none;} .trend{display:none;} .tag{border:1px solid #999;background:none !important;color:#000 !important;}
+}
+</style></head><body>
+<div class="tc" id="tc">
+ <div id="errbox"></div>
+ <form class="card3d tc-filter noprint" id="ff" method="get" action="/reports">
+  <input type="hidden" name="report_type" value="test"><input type="hidden" name="preset" id="fPreset">
+  <div class="tc-row"><div class="tc-f" style="flex:1"><label>Quick range</label><div class="chips" id="chips"></div></div></div>
+  <div class="tc-row">
+   <div class="tc-f"><label>From</label><input class="tc-in" type="date" name="start_date" id="fStart"></div>
+   <div class="tc-f"><label>To</label><input class="tc-in" type="date" name="end_date" id="fEnd"></div>
+   <div class="tc-f"><label>Doctor</label><select class="tc-sel" name="doctor" id="fDoc"><option value="all">All doctors</option></select></div>
+   <div class="tc-f"><label>Center</label><select class="tc-sel" name="center" id="fCen"><option value="all">All centers</option></select></div>
+   <button class="btn" type="submit"><i class="fa-solid fa-filter"></i> Apply</button>
+   <span style="flex:1"></span>
+   <button class="btn gray" type="button" id="bPs"><i class="fa-solid fa-print"></i> Print summary</button>
+   <button class="btn green" type="button" id="bCsvAll"><i class="fa-solid fa-file-csv"></i> Export all</button>
+  </div>
+ </form>
+ <div class="kpis noprint" id="kpis"></div>
+ <div class="split">
+  <aside class="card3d list noprint">
+   <div class="list-tools">
+    <input class="tc-in" id="q" type="search" placeholder="Search test or code..." autocomplete="off">
+    <select class="tc-sel" id="dept"><option value="">All departments</option></select>
+    <select class="tc-sel" id="sort"><option value="count">Most performed first</option><option value="rev">Highest revenue first</option><option value="name">Name A-Z</option></select>
+   </div>
+   <div class="items" id="items"></div>
+  </aside>
+  <section class="card3d detail" id="detail"></section>
+ </div>
+ <div id="psum" class="printonly"></div>
+</div>
+<script>
+(function(){
+ var D=__DATA__, ROWS=D.rows, $=function(i){return document.getElementById(i);};
+ var money=function(n){return Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
+ var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});};
+ if(D.error){$('errbox').innerHTML='<div class="err">Could not load data: '+esc(D.error)+'</div>';}
+ // ---- filter form
+ D.doctors.forEach(function(d){var o=document.createElement('option');o.value=d[0];o.textContent=d[1];$('fDoc').appendChild(o);});
+ D.centers.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;$('fCen').appendChild(o);});
+ $('fStart').value=D.f.start;$('fEnd').value=D.f.end;$('fDoc').value=D.f.doctor;$('fCen').value=D.f.center;$('fPreset').value=D.f.preset||'custom';
+ function iso(d){var m=d.getMonth()+1,dd=d.getDate();return d.getFullYear()+'-'+(m<10?'0':'')+m+'-'+(dd<10?'0':'')+dd;}
+ var T=new Date(D.today+'T00:00:00');
+ var PRE=[['today','Today',function(){return [T,T];}],
+  ['yesterday','Yesterday',function(){var y=new Date(T);y.setDate(y.getDate()-1);return [y,y];}],
+  ['week','This week',function(){var s=new Date(T);s.setDate(s.getDate()-((s.getDay()+6)%7));return [s,T];}],
+  ['this_month','This month',function(){return [new Date(T.getFullYear(),T.getMonth(),1),T];}],
+  ['last_month','Last month',function(){return [new Date(T.getFullYear(),T.getMonth()-1,1),new Date(T.getFullYear(),T.getMonth(),0)];}],
+  ['d30','Last 30 days',function(){var s=new Date(T);s.setDate(s.getDate()-29);return [s,T];}],
+  ['year','This year',function(){return [new Date(T.getFullYear(),0,1),T];}],
+  ['all','All time',null]];
+ PRE.forEach(function(p){var b=document.createElement('button');b.type='button';b.className='chip'+(D.f.preset===p[0]?' on':'');b.textContent=p[1];
+  b.onclick=function(){$('fPreset').value=p[0];if(p[2]){var r=p[2]();$('fStart').value=iso(r[0]);$('fEnd').value=iso(r[1]);}else{$('fStart').value='';$('fEnd').value='';}$('ff').submit();};$('chips').appendChild(b);});
+ ['fStart','fEnd'].forEach(function(i){$(i).addEventListener('change',function(){$('fPreset').value='custom';});});
+ // ---- aggregate
+ var depts=Array.from(new Set(ROWS.map(function(r){return r.dept;}))).sort();
+ depts.forEach(function(d){var o=document.createElement('option');o.value=d;o.textContent=d;$('dept').appendChild(o);});
+ var G={}; ROWS.forEach(function(r){var g=G[r.tid]||(G[r.tid]={tid:r.tid,code:r.code,name:r.test,dept:r.dept,rows:[],rev:0});g.rows.push(r);g.rev+=r.price;});
+ var LIST=Object.keys(G).map(function(k){return G[k];});
+ var sel='all', dq='', dsort={k:'date',d:-1};
+ var totalCount=ROWS.length, totalRev=ROWS.reduce(function(a,r){return a+r.price;},0), maxCount=LIST.reduce(function(a,g){return Math.max(a,g.rows.length);},1);
+ function kpis(){
+  var top=LIST.slice().sort(function(a,b){return b.rows.length-a.rows.length;})[0];
+  var pts=new Set(ROWS.map(function(r){return r.pid;})).size;
+  $('kpis').innerHTML=[['Tests performed',totalCount,''],['Different tests',LIST.length,''],['Patients',pts,''],['Revenue (LKR)',money(totalRev),''],['Most performed',top?esc(top.name):'-',top?top.rows.length+' times':'']]
+   .map(function(k){return '<div class="card3d kpi"><span>'+k[0]+'</span><b>'+k[1]+'</b>'+(k[2]?'<small>'+k[2]+'</small>':'')+'</div>';}).join('');
+ }
+ function visible(){
+  var q=$('q').value.trim().toLowerCase(),d=$('dept').value,s=$('sort').value;
+  var l=LIST.filter(function(g){return (!d||g.dept===d)&&(!q||(g.name+' '+g.code).toLowerCase().indexOf(q)>-1);});
+  l.sort(function(a,b){return s==='name'?a.name.localeCompare(b.name):s==='rev'?b.rev-a.rev:(b.rows.length-a.rows.length)||a.name.localeCompare(b.name);});
+  return l;
+ }
+ function renderList(){
+  var l=visible(),h='';
+  h+='<button type="button" class="it'+(sel==='all'?' on':'')+'" data-t="all"><div class="it-h"><span class="it-n"><i class="fa-solid fa-layer-group"></i> All tests</span><span class="it-c">'+totalCount+'</span></div><div class="it-s"><span>'+LIST.length+' different tests</span><span>Rs. '+money(totalRev)+'</span></div></button>';
+  l.forEach(function(g){
+   h+='<button type="button" class="it'+(String(sel)===String(g.tid)?' on':'')+'" data-t="'+g.tid+'"><div class="it-h"><span class="it-n">'+esc(g.name)+'</span>'+(g.code?'<span class="it-code">'+esc(g.code)+'</span>':'')+'<span class="it-c">'+g.rows.length+'</span></div>'+
+    '<div class="it-s"><span>'+esc(g.dept)+'</span><span>Rs. '+money(g.rev)+'</span></div><div class="bar"><i style="width:'+Math.round(g.rows.length*100/maxCount)+'%"></i></div></button>';
+  });
+  if(!l.length)h+='<div class="empty">No tests match.</div>';
+  $('items').innerHTML=h;
+  Array.prototype.forEach.call($('items').querySelectorAll('.it'),function(b){b.onclick=function(){var t=b.getAttribute('data-t');sel=t==='all'?'all':Number(t);dq='';renderList();renderDetail();};});
+ }
+ var COLS=[['date','Date'],['ref','Invoice / Lab No'],['patient','Patient'],['age','Age / Sex'],['doctor','Doctor'],['center','Center'],['price','Price (LKR)','r'],['done','Status']];
+ function currentRows(){
+  var rs=sel==='all'?visible().reduce(function(a,g){return a.concat(g.rows);},[]):(G[sel]?G[sel].rows:[]);
+  if(sel==='all'&&!$('q').value&&!$('dept').value)rs=ROWS;
+  return rs;
+ }
+ function renderDetail(){
+  var rs=currentRows(), one=sel!=='all'&&G[sel], g=one?G[sel]:null;
+  var q=dq.toLowerCase();
+  var shown=rs.filter(function(r){return !q||(r.patient+' '+r.ref+' '+r.doctor+' '+r.center+' '+r.test+' '+r.phone).toLowerCase().indexOf(q)>-1;});
+  shown=shown.slice().sort(function(a,b){var k=dsort.k,x=a[k],y=b[k];if(k==='date'){x=a.date+a.time;y=b.date+b.time;}
+   var c=(typeof x==='number'&&typeof y==='number')?x-y:String(x).localeCompare(String(y));return c*dsort.d;});
+  var rev=shown.reduce(function(a,r){return a+r.price;},0), done=shown.filter(function(r){return r.done;}).length;
+  var days={}; shown.forEach(function(r){days[r.date]=(days[r.date]||0)+1;});
+  var dk=Object.keys(days).sort(), mx=Math.max.apply(null,dk.map(function(k){return days[k];}).concat([1]));
+  var title=one?esc(g.name):'All tests', sub=one?((g.code?esc(g.code)+' &middot; ':'')+esc(g.dept)):(visible().length+' tests listed');
+  var h='<div class="dh"><div><h2>'+title+'</h2><small>'+sub+'</small></div><div class="noprint" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn gray" id="bPd" type="button"><i class="fa-solid fa-print"></i> Print</button><button class="btn green" id="bCsv" type="button"><i class="fa-solid fa-file-csv"></i> Export CSV</button></div></div>';
+  h+='<div class="mini"><div><b>'+shown.length+'</b><span>Times performed</span></div><div><b>'+money(rev)+'</b><span>Revenue (LKR)</span></div><div><b>'+(shown.length?money(rev/shown.length):'0.00')+'</b><span>Average price</span></div><div><b>'+done+' / '+(shown.length-done)+'</b><span>Reported / Pending</span></div><div><b>'+(dk.length?esc(dk[0])+(dk.length>1?' &rarr; '+esc(dk[dk.length-1]):''):'-')+'</b><span>Period</span></div></div>';
+  if(dk.length>1){h+='<div class="trend noprint" title="Tests per day">'+dk.map(function(k){return '<i style="height:'+Math.max(4,Math.round(days[k]*60/mx))+'px" title="'+esc(k)+': '+days[k]+'"></i>';}).join('')+'</div>';}
+  h+='<div class="dt-tools noprint"><input class="tc-in" id="dq" type="search" placeholder="Search patient, invoice, doctor, center..." value="'+esc(dq)+'" autocomplete="off"></div>';
+  var cols=COLS.slice(); if(!one)cols.splice(1,0,['test','Test']);
+  h+='<div class="dt-wrap"><table class="dt"><thead><tr><th class="r" style="width:40px;cursor:default">#</th>'+cols.map(function(c){return '<th class="'+(c[2]||'')+'" data-k="'+c[0]+'">'+c[1]+(dsort.k===c[0]?(dsort.d>0?' &#9650;':' &#9660;'):'')+'</th>';}).join('')+'</tr></thead><tbody>';
+  shown.forEach(function(r,i){
+   h+='<tr><td class="r" style="color:var(--mu)">'+(i+1)+'</td><td>'+esc(r.date)+' <small style="color:var(--mu)">'+esc(r.time)+'</small></td>'+(one?'':'<td class="nm">'+esc(r.test)+'</td>')+
+    '<td>'+esc(r.ref)+'</td><td class="nm">'+esc(r.patient)+'</td><td>'+esc((r.age!==''?r.age+'y':'')+(r.gender?' / '+r.gender.charAt(0):''))+'</td><td>'+esc(r.doctor)+'</td><td>'+esc(r.center)+'</td><td class="r">'+money(r.price)+'</td><td><span class="tag '+(r.done?'ok':'pend')+'">'+(r.done?'Reported':'Pending')+'</span></td></tr>';
+  });
+  if(!shown.length)h+='<tr><td colspan="'+(cols.length+1)+'" class="empty">No records for the selected filters.</td></tr>';
+  h+='</tbody><tfoot><tr><td colspan="'+(cols.length-1)+'" class="r">TOTAL &mdash; '+shown.length+' record(s)</td><td class="r">'+money(rev)+'</td><td></td></tr></tfoot></table></div>';
+  $('detail').innerHTML=h;
+  var dqi=$('dq'); dqi.addEventListener('input',function(){dq=dqi.value;var pos=dqi.selectionStart;renderDetail();var n=$('dq');n.focus();try{n.setSelectionRange(pos,pos);}catch(e){}});
+  Array.prototype.forEach.call($('detail').querySelectorAll('th[data-k]'),function(th){th.onclick=function(){var k=th.getAttribute('data-k');dsort=dsort.k===k?{k:k,d:-dsort.d}:{k:k,d:(k==='price'?-1:1)};renderDetail();};});
+  $('bPd').onclick=function(){document.body.classList.remove('ps');document.body.classList.add('pd');window.print();};
+  $('bCsv').onclick=function(){csv(shown,one?g.name:'all-tests');};
+ }
+ function csv(rs,name){
+  var head=['Date','Time','Test','Code','Invoice / Lab No','Patient','Age','Gender','Phone','Doctor','Center','Price (LKR)','Status'];
+  var q=function(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  var lines=[head.join(',')].concat(rs.map(function(r){return [r.date,r.time,r.test,r.code,r.ref,r.patient,r.age,r.gender,r.phone,r.doctor,r.center,r.price.toFixed(2),r.done?'Reported':'Pending'].map(q).join(',');}));
+  var blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='test-wise-'+String(name).replace(/[^A-Za-z0-9_-]+/g,'_')+'-'+D.today+'.csv';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);
+ }
+ function summaryPrint(){
+  var l=LIST.slice().sort(function(a,b){return b.rows.length-a.rows.length||a.name.localeCompare(b.name);});
+  var range=D.f.start||D.f.end?(D.f.start||'...')+' to '+(D.f.end||'...'):'All time';
+  var h='<div style="border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:flex-end"><div><h2 style="margin:0">Test-wise Count Report</h2><small>'+esc(range)+' &middot; cancelled bills excluded</small></div><b>KOLONNA LABORATORY</b></div>';
+  h+='<table class="dt"><thead><tr><th>#</th><th>Code</th><th>Test</th><th>Department</th><th class="r">Times performed</th><th class="r">Revenue (LKR)</th></tr></thead><tbody>';
+  l.forEach(function(g,i){h+='<tr><td>'+(i+1)+'</td><td>'+esc(g.code||'-')+'</td><td><b>'+esc(g.name)+'</b></td><td>'+esc(g.dept)+'</td><td class="r">'+g.rows.length+'</td><td class="r">'+money(g.rev)+'</td></tr>';});
+  h+='</tbody><tfoot><tr><td colspan="4" class="r">TOTAL</td><td class="r">'+totalCount+'</td><td class="r">'+money(totalRev)+'</td></tr></tfoot></table>';
+  $('psum').innerHTML=h;
+ }
+ $('bPs').onclick=function(){summaryPrint();document.body.classList.remove('pd');document.body.classList.add('ps');window.print();};
+ $('bCsvAll').onclick=function(){csv(ROWS,'all-tests');};
+ ['q','dept','sort'].forEach(function(i){$(i).addEventListener(i==='q'?'input':'change',function(){renderList();if(sel==='all')renderDetail();});});
+ window.addEventListener('afterprint',function(){document.body.classList.remove('ps','pd');});
+ kpis();renderList();renderDetail();
+})();
+</script>
+</body></html>
+"""
+
+
+
 # -------------------------------------------------------------
 # 2. REPORTS & ANALYTICS PAGE
 # -------------------------------------------------------------
@@ -4654,6 +5272,12 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
     current_user = get_current_user(request)
     if not (user_can(request, "can_view_reports") or user_can(request, "reports")):
         return render_locked_page("Reports & Analytics")
+
+    if report_type == "pricelist":
+        return _render_pricelist_page(request)
+
+    if report_type == "test":
+        return _render_test_count_page(request)
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -4832,6 +5456,7 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
                         <option value="sales" {'selected' if report_type == 'sales' else ''}>📊 Detailed Sales / Patient Report</option>
                         <option value="doctor" {'selected' if report_type == 'doctor' else ''}>👨‍⚕️ Doctor-wise Performance</option>
                         <option value="center" {'selected' if report_type == 'center' else ''}>🏥 Center-wise Report</option>
+                        <option value="test" {'selected' if report_type == 'test' else ''}>🧪 Test-wise Count</option>
                         <option value="pricelist" {'selected' if report_type == 'pricelist' else ''}>💲 Test Price List</option>
                     </select>
                 </div>
@@ -15423,6 +16048,13 @@ def sales_analytics_page(
 
     start_date, end_date, label_start, label_end = _sales_analytics_date_range(preset, start_date, end_date)
 
+    # The Test-wise Count report now lives in Reports & Analytics. Old links
+    # and bookmarks to this tab are sent there with the same date range.
+    if view == "test":
+        return RedirectResponse(
+            url=f"/reports?report_type=test&start_date={quote(str(start_date or ''))}&end_date={quote(str(end_date or ''))}",
+            status_code=303)
+
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -15538,25 +16170,6 @@ def sales_analytics_page(
         center_summary_rows = cursor.fetchall()
     except Exception:
         center_summary_rows = []
-
-    # ---- Test-wise detail (one row per test performed, cancelled bills excluded) ----
-    test_detail_rows = []
-    try:
-        cursor.execute(f"""
-            SELECT t.id as test_id, t.test_name, COALESCE(pat.price_override, t.price, 0) as price,
-                   p.id as patient_id, p.title, p.name, p.created_at, p.manual_bill_no,
-                   COALESCE(d.name, p.doctor, 'Not Specified') as doctor_name,
-                   COALESCE(p.center, p.collecting_center, 'Main Branch') as center_name
-            FROM patients p
-            JOIN patient_assigned_tests pat ON pat.patient_id = p.id
-            JOIN tests t ON t.id = pat.test_id
-            LEFT JOIN doctors d ON d.code = p.doctor
-            {where_sql}
-            ORDER BY t.test_name COLLATE NOCASE, p.id DESC
-        """, where_params)
-        test_detail_rows = cursor.fetchall()
-    except Exception:
-        test_detail_rows = []
 
     # ---- Cancelled bills (dedicated audit tab) ----
     cancelled_rows = []
@@ -15695,84 +16308,6 @@ def sales_analytics_page(
         <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
             <td colspan="6" style="padding:10px; text-align:right;">TOTAL BILLING (LKR)</td>
             <td style="padding:10px; text-align:right;">{total_billing:,.2f}</td>
-        </tr>
-        """
-
-    elif view == "test":
-        table_title = "Test-wise Count & Detailed Report"
-        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test</th><th>Doctor</th><th>Center</th><th style='text-align:right;'>Price (LKR)</th>"
-        body_rows = ""
-        grouped_tests = {}
-        for _r in test_detail_rows:
-            grouped_tests.setdefault((_r["test_id"], _r["test_name"]), []).append(_r)
-        total_test_count = 0
-        total_test_amount = 0.0
-        # Summary of every test first (count + revenue), then the details below.
-        summary_rows_html = ""
-        for (_tid, _tname), _items in sorted(grouped_tests.items(), key=lambda kv: (-len(kv[1]), str(kv[0][1]).lower())):
-            _amt = sum((i["price"] or 0) for i in _items)
-            summary_rows_html += f"""
-            <tr>
-                <td colspan="3" style="padding:7px 10px; border-bottom:1px solid var(--border-color); font-weight:bold;">{html.escape(str(_tname or ''))}</td>
-                <td style="padding:7px 10px; border-bottom:1px solid var(--border-color); text-align:center; font-weight:bold;">{len(_items)}</td>
-                <td colspan="2" style="padding:7px 10px; border-bottom:1px solid var(--border-color); color: var(--text-muted);">time(s) performed</td>
-                <td style="padding:7px 10px; border-bottom:1px solid var(--border-color); text-align:right;">{_amt:,.2f}</td>
-            </tr>
-            """
-        if summary_rows_html:
-            body_rows += f"""
-            <tr style="background:#0f4c81;">
-                <td colspan="3" style="padding:9px 10px; color:white; font-weight:bold;">TEST SUMMARY</td>
-                <td style="padding:9px 10px; color:white; font-weight:bold; text-align:center;">Count</td>
-                <td colspan="2" style="padding:9px 10px;"></td>
-                <td style="padding:9px 10px; color:white; font-weight:bold; text-align:right;">Amount (LKR)</td>
-            </tr>
-            {summary_rows_html}
-            <tr><td colspan="7" style="padding:10px;"></td></tr>
-            """
-        for (_tid, _tname), _items in sorted(grouped_tests.items(), key=lambda kv: str(kv[0][1]).lower()):
-            _amt = sum((i["price"] or 0) for i in _items)
-            total_test_count += len(_items)
-            total_test_amount += _amt
-            body_rows += f"""
-            <tr style="background: rgba(15,76,129,0.10);">
-                <td colspan="7" style="padding:10px; border-bottom:1px solid var(--border-color); font-weight:bold; color:#0f4c81;">
-                    {html.escape(str(_tname or ''))} &mdash; {len(_items)} time(s) performed &middot; Revenue: LKR {_amt:,.2f}
-                </td>
-            </tr>
-            """
-            for i in _items:
-                _ref = f"PRI-{i['patient_id']:04d}"
-                _disp = f"{_ref} / {i['manual_bill_no']}" if i["manual_bill_no"] else _ref
-                _date = str(i["created_at"] or "").split(" ")[0].split("T")[0]
-                _pname = f"{i['title'] or ''} {i['name'] or ''}".strip()
-                body_rows += f"""
-                <tr>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{_date}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{_disp}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color); font-weight:bold;">{html.escape(_pname)}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(str(_tname or ''))}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(i['doctor_name'] or 'Not Specified')}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(i['center_name'] or 'Main Branch')}</td>
-                    <td style="padding:8px 10px; border-bottom:1px solid var(--border-color); text-align:right;">{(i['price'] or 0):,.2f}</td>
-                </tr>
-                """
-            body_rows += f"""
-            <tr style="font-weight:bold; background: rgba(15,76,129,0.04);">
-                <td colspan="6" style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">Subtotal &mdash; {html.escape(str(_tname or ''))} ({len(_items)})</td>
-                <td style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">{_amt:,.2f}</td>
-            </tr>
-            """
-        if not grouped_tests:
-            body_rows = '<tr><td colspan="7" style="padding:20px; text-align:center; color: var(--text-muted);">No tests found for the selected filters.</td></tr>'
-        footer_html = f"""
-        <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL TESTS PERFORMED</td>
-            <td style="padding:10px; text-align:right;">{total_test_count}</td>
-        </tr>
-        <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL AMOUNT (LKR)</td>
-            <td style="padding:10px; text-align:right;">{total_test_amount:,.2f}</td>
         </tr>
         """
 
@@ -15924,7 +16459,6 @@ def sales_analytics_page(
                 <a href="{_view_link('table')}" class="tab-link {'active' if view == 'table' else ''}">📋 Sales Table</a>
                 <a href="{_view_link('doctor')}" class="tab-link {'active' if view == 'doctor' else ''}">👨‍⚕️ Doctor-wise Details</a>
                 <a href="{_view_link('center')}" class="tab-link {'active' if view == 'center' else ''}">🏥 Center-wise Details</a>
-                <a href="{_view_link('test')}" class="tab-link {'active' if view == 'test' else ''}">🧪 Test-wise Count</a>
                 <a href="{_view_link('cancelled')}" class="tab-link cancelled-tab {'active' if view == 'cancelled' else ''}">🚫 Cancelled Invoices</a>
             </div>
 
