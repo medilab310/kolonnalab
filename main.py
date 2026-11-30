@@ -1924,31 +1924,36 @@ def login_page(error: str = ""):
   body { margin:0; min-height:100vh; display:flex; justify-content:center; align-items:center; padding:20px;
          font-family:'Segoe UI',system-ui,Roboto,sans-serif;
          background-image: linear-gradient(135deg, var(--a1) 0%, var(--bgc) 70%);
+         background-color:var(--bgc);
          background-size:cover; background-position:center; background-repeat:no-repeat; background-attachment:fixed; background-color:var(--bgc); }
-  .login-card { width:100%; max-width:480px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  /* Lab photo fades in AFTER the page is already usable (never blocks login). */
+  body::before { content:''; position:fixed; inset:0; z-index:-1; opacity:0; transition:opacity .6s ease;
+                 background:linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png') center/cover no-repeat; }
+  body.bg-on::before { opacity:1; }
+  .login-card { position:relative; width:100%; max-width:410px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
-  .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:22px 24px 18px; text-align:center; color:#fff; }
+  .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:18px 20px 14px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:18px 22px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
-  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:230px; object-fit:contain; }
-  .card-top h2 { margin:0; font-size:19px; font-weight:800; letter-spacing:.5px; }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:14px 18px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:165px; object-fit:contain; }
+  .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
-  .card-body { padding:26px 28px 28px; }
+  .card-body { padding:20px 24px 22px; }
   .card-body h3 { margin:0 0 4px; color:#12296b; font-size:18px; }
   [data-theme="emerald"] .card-body h3 { color:#064e3b; }
   .sub { margin:0 0 18px; color:#64748b; font-size:13px; }
   .err { display:flex; align-items:center; gap:8px; background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; font-size:13px; font-weight:600; margin-bottom:14px; }
-  .field { margin-bottom:14px; }
+  .field { margin-bottom:11px; }
   .field label { display:block; font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; }
   .input-wrap { position:relative; display:flex; align-items:center; }
   .input-wrap > .ic { position:absolute; left:14px; color:#94a3b8; font-size:15px; pointer-events:none; }
-  .input-wrap input { width:100%; height:46px; padding:0 44px 0 40px; border:1px solid #cbd5e1; border-radius:12px; font-size:14.5px; outline:none; background:#f8fafc; color:#0f172a; font-family:inherit; }
+  .input-wrap input { width:100%; height:42px; padding:0 44px 0 40px; border:1px solid #cbd5e1; border-radius:12px; font-size:14.5px; outline:none; background:#f8fafc; color:#0f172a; font-family:inherit; }
   .input-wrap input:focus { border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(13,71,161,.14); }
   .eye { position:absolute; right:6px; width:36px; height:36px; border:0; background:transparent; color:#94a3b8; cursor:pointer; border-radius:8px; font-size:15px; }
   .eye:hover { color:var(--accent); background:var(--soft); }
-  .btn-login { width:100%; height:48px; margin-top:6px; border:0; border-radius:12px; cursor:pointer; font-size:15px; font-weight:800; color:#fff; font-family:inherit;
+  .btn-login { width:100%; height:44px; margin-top:4px; border:0; border-radius:12px; cursor:pointer; font-size:15px; font-weight:800; color:#fff; font-family:inherit;
                background:linear-gradient(90deg,var(--a1),var(--a2)); box-shadow:0 6px 16px rgba(13,71,161,.3); display:flex; align-items:center; justify-content:center; gap:8px; }
   [data-theme="dark"] .btn-login { color:#07122e; background:linear-gradient(90deg,#38bdf8,#0ea5e9); }
   .btn-login:hover { filter:brightness(1.08); }
@@ -1960,7 +1965,7 @@ def login_page(error: str = ""):
   .tagline .sv { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
   @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
   @media (prefers-reduced-motion:reduce) { .tagline .sv { animation:none; } }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:150px; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:120px; } }
 </style>
 </head>
 <body>
@@ -1993,6 +1998,7 @@ def login_page(error: str = ""):
     </div>
   </div>
 <script>
+  (function () { var im = new Image(); im.onload = function () { document.body.classList.add('bg-on'); }; im.src = '/bg-lab.png'; })();
   var EYEON = '<svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYEOFF = '<svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.9 9.9 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.5 6.5A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4-.9"/></svg>';
   var eye = document.getElementById('eye'), pw = document.getElementById('p');
   eye.addEventListener('click', function () {
