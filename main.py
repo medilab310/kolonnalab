@@ -15515,6 +15515,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     _shift_mm = max(-30.0, min(30.0, _shift_mm))
     _top_pad_mm = round(max(0.0, 38.0 + _shift_mm), 2)
     _bg_pos = "top center"  # letterhead never moves - only the report content shifts
+    try:
+        _side_mm = round(float(print_settings.get("page_side_margin_mm", 15) or 15), 2)
+    except (TypeError, ValueError):
+        _side_mm = 15.0
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
 
@@ -15847,9 +15851,14 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             /* "Printed on" now sits directly under the MLT/signature
                block (not centered under the whole page), with a
                one-line gap, and no divider line above it. */
+            /* Pinned to the very bottom-left of the A4 sheet: it never moves
+               when the report is shifted up/down or the content length
+               changes (literal mm values so browser/print/WeasyPrint agree). */
             .printed-on-line {{
-                margin-top: 8px;
-                width: 100%;
+                position: absolute;
+                left: {_side_mm}mm;
+                bottom: 5mm;
+                margin: 0;
                 text-align: left;
                 font-size: 8.5px !important;
                 font-weight: 400 !important;
@@ -15889,7 +15898,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 }}
                 .mobile-print .top-barcode-container {{ margin-bottom: 4px; }}
                 .mobile-print .patient-box {{ margin-bottom: 8px; }}
-                .mobile-print .printed-on-line {{ margin-top: 6px; }}
+                .mobile-print .printed-on-line {{ bottom: 4mm; }}
             }}
         </style>
     </head>
