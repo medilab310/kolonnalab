@@ -1922,14 +1922,14 @@ def login_page(error: str = ""):
          font-family:'Segoe UI',system-ui,Roboto,sans-serif;
          background-image: linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png');
          background-size:cover; background-position:center; background-repeat:no-repeat; background-attachment:fixed; background-color:var(--bgc); }
-  .login-card { width:100%; max-width:440px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); animation:cardIn .45s ease-out both; }
+  .login-card { width:100%; max-width:480px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); animation:cardIn .45s ease-out both; }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:22px 24px 18px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:14px 18px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
-  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:150px; object-fit:contain; }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:18px 22px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:230px; object-fit:contain; }
   .card-top h2 { margin:0; font-size:19px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:26px 28px 28px; }
@@ -1951,8 +1951,13 @@ def login_page(error: str = ""):
   .btn-login:hover { filter:brightness(1.08); }
   .btn-login:disabled { opacity:.75; cursor:wait; }
   .caps { display:none; align-items:center; gap:6px; margin-top:6px; font-size:12px; font-weight:700; color:#b45309; }
-  .foot { text-align:center; margin-top:16px; font-size:11.5px; color:#94a3b8; }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:110px; } }
+  .foot { text-align:center; margin-top:18px; }
+  .tagline { display:inline-flex; align-items:center; gap:8px; padding:9px 18px; border-radius:99px; font-size:13.5px; font-weight:800; letter-spacing:.4px; color:#fff;
+             background:linear-gradient(90deg,var(--a1),var(--a2)); box-shadow:0 5px 14px rgba(13,71,161,.3), inset 0 1px 0 rgba(255,255,255,.35); }
+  .tagline i { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
+  @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
+  @media (prefers-reduced-motion:reduce) { .tagline i { animation:none; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:150px; } }
 </style>
 </head>
 <body>
@@ -1981,7 +1986,7 @@ def login_page(error: str = ""):
         </div>
         <button type="submit" class="btn-login" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Login</button>
       </form>
-      <div class="foot">Better Care Through Accurate Results</div>
+      <div class="foot"><span class="tagline"><i class="fa-solid fa-heart-pulse"></i> Better Care Through Accurate Results</span></div>
     </div>
   </div>
 <script>
@@ -15564,7 +15569,9 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 --dynamic-category-note-font: {print_settings['category_note_font_size']}px;
             }}
             body {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; }}
-            body *, .action-bar, .action-bar * {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; }}
+            body * {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; }}
+            /* Top toolbar (Back / Print buttons) is app UI, not report: normal font */
+            .action-bar, .action-bar * {{ font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif !important; }}
             .report-page, .report-page * {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; font-size: var(--dynamic-font-size) !important; }}
             .action-bar {{ max-width: 800px; margin: 0 auto 15px auto; background: white; padding: 10px 20px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }}
             .btn {{ background: #333; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; text-decoration: none; font-size: 13px; }}
