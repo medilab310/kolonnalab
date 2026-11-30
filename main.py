@@ -7074,9 +7074,26 @@ def _numeric_result(results, *names):
 
 def calculate_parameter_result(calculation_key, results, patient_age_years=None, patient_gender=None):
     """Central calculation engine. Returns (value, note); never invents a value."""
-    tc = _numeric_result(results, "Total Cholesterol")
-    tg = _numeric_result(results, "Triglycerides")
-    hdl = _numeric_result(results, "HDL Cholesterol", "HDL")
+    tc = _numeric_result(results, "Total Cholesterol", "Cholesterol Total", "Cholesterol", "Serum Cholesterol", "T. Cholesterol", "TC")
+    tg = _numeric_result(results, "Triglycerides", "Triglyceride", "Serum Triglycerides", "Serum Triglyceride", "TG", "TGL", "Triacylglycerol")
+    hdl = _numeric_result(results, "HDL Cholesterol", "HDL", "HDL-C", "HDL Cholesterol (Direct)", "Cholesterol HDL")
+    if tc is None or tg is None or hdl is None:
+        # Fallback: tolerant fuzzy match on the lab's own parameter names.
+        for _k, _v in results.items():
+            _raw = str(_k).lower()
+            _n = re.sub(r"[^a-z0-9]+", "", _raw)
+            if "ratio" in _raw or "/" in _raw or "ldl" in _n or "calc" in _n:
+                continue
+            try:
+                _num = float(str(_v).replace(",", "").strip())
+            except (TypeError, ValueError):
+                continue
+            if tg is None and ("triglycerid" in _n or _n in ("tg", "tgl")):
+                tg = _num
+            elif hdl is None and "hdl" in _n:
+                hdl = _num
+            elif tc is None and "cholesterol" in _n and "hdl" not in _n:
+                tc = _num
 
     if calculation_key == "vldl":
         if tg is None or tg < 0:
