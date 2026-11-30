@@ -603,7 +603,9 @@ def _root_image_response(filename: str):
     path = os.path.join(BASE_DIR, filename)
     if not os.path.isfile(path):
         return HTMLResponse(f"<h3>{filename} not found on server.</h3>", status_code=404)
-    return FileResponse(path)
+    # no-cache = browser must revalidate (cheap 304) so a replaced logo /
+    # background / letterhead is never shown from an old cached copy.
+    return FileResponse(path, headers={"Cache-Control": "no-cache, must-revalidate"})
 
 
 @app.get("/letterhead.png")
@@ -1895,7 +1897,7 @@ def logout(request: Request):
 # -------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def root():
-    return RedirectResponse(url="/login", status_code=303)
+    return RedirectResponse(url="/login", status_code=303, headers={"Cache-Control": "no-store"})
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(error: str = ""):
@@ -2007,7 +2009,11 @@ def login_page(error: str = ""):
 </script>
 </body>
 </html>"""
-    return page.replace("__ERROR__", error_html)
+    # Never let the browser / CDN show a stale copy of the login page.
+    return HTMLResponse(
+        page.replace("__ERROR__", error_html),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"},
+    )
 
 @app.post("/login")
 async def login_post(request: Request):
