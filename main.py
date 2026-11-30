@@ -13010,218 +13010,321 @@ def print_settings_page(request: Request, saved: int = 0):
         '</div>'
     ) if saved else ""
 
-    return f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Print Layout Settings</title>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 30px; margin: 0; }}
-            .container {{ max-width: 700px; margin: auto; }}
-            .card {{ background: white; padding: 28px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }}
-            h2 {{ color: #0f4c81; margin-top: 0; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; }}
-            .field-row {{ display: flex; gap: 18px; margin-bottom: 18px; }}
-            .field {{ flex: 1; }}
-            .field label {{ display: block; font-size: 13px; font-weight: 700; color: #334155; margin-bottom: 6px; }}
-            .field .hint {{ font-size: 11px; color: #94a3b8; font-weight: 400; display: block; margin-top: 3px; }}
-            .field input[type="number"] {{ width: 100%; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box; }}
-            .toggle-row {{ display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px; background: #f8fafc; border-radius: 8px; }}
-            .save-btn {{ background: #0f4c81; color: white; border: none; padding: 11px 26px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px; }}
-            .reset-link {{ margin-left: 14px; color: #64748b; font-size: 13px; text-decoration: none; }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
-            <div class="card">
-                <h2><i class="fa-solid fa-sliders"></i> Print Layout Settings</h2>
-                <p style="color:#64748b; font-size:13px; margin-top:-8px;">
-                    Adjust how printed/PDF lab reports look, without touching any code. Changes apply to every report immediately.
-                </p>
-                {success_banner}
-                <form action="/print-settings" method="post">
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Table Row Padding (px)</label>
-                            <input type="number" name="row_padding_px" min="0" max="15" step="1" value="{s['row_padding_px']}">
-                            <span class="hint">Vertical spacing inside each result row. Higher = less squeezed.</span>
-                        </div>
-                        <div class="field">
-                            <label>Line Height</label>
-                            <input type="number" name="line_height" min="1.0" max="2.0" step="0.05" value="{s['line_height']}">
-                            <span class="hint">Space between wrapped lines of text within a row.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Base Font Size (px)</label>
-                            <input type="number" name="base_font_size_px" min="7" max="16" step="1" value="{s['base_font_size_px']}">
-                            <span class="hint">Test parameter & result text size.</span>
-                        </div>
-                        <div class="field">
-                            <label>Header Font Size (px)</label>
-                            <input type="number" name="header_font_size_px" min="7" max="16" step="1" value="{s['header_font_size_px']}">
-                            <span class="hint">Column header text size (Investigation, Result, etc).</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Footer Bottom Gap (px)</label>
-                            <input type="number" name="footer_gap_px" min="0" max="60" step="1" value="{s['footer_gap_px']}">
-                            <span class="hint">Space above the QR/signature footer block.</span>
-                        </div>
-                        <div class="field">
-                            <label>Page Side Margins (mm)</label>
-                            <input type="number" name="page_side_margin_mm" min="5" max="30" step="1" value="{s['page_side_margin_mm']}">
-                            <span class="hint">Left/right printable margin (top space is fixed for the letterhead zone).</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Patient Box Font Size (px)</label>
-                            <input type="number" name="patient_box_font_size_px" min="7" max="16" step="1" value="{s['patient_box_font_size_px']}">
-                            <span class="hint">Text size for Name, Age, Reference No, etc.</span>
-                        </div>
-                        <div class="field">
-                            <label>Patient Box Padding (px)</label>
-                            <input type="number" name="patient_box_padding_px" min="0" max="15" step="1" value="{s['patient_box_padding_px']}">
-                            <span class="hint">Vertical spacing inside the patient details box.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>MLT Signature Font Size (px)</label>
-                            <input type="number" name="mlt_signature_font_size_px" min="6" max="20" step="1" value="{s['mlt_signature_font_size_px']}">
-                            <span class="hint">Size of the signed technologist's name under the signature image.</span>
-                        </div>
-                        <div class="field">
-                            <label>MLT Details Font Size (px)</label>
-                            <input type="number" name="mlt_details_font_size_px" min="6" max="20" step="1" value="{s['mlt_details_font_size_px']}">
-                            <span class="hint">Size of the designation and registration number lines below the name.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Test Category Note / Interpretation Font Size (px)</label>
-                            <input type="number" name="category_note_font_size" min="6" max="20" step="1" value="{s['category_note_font_size']}">
-                            <span class="hint">Size of Test Category Notes and interpretation/guideline text on reports.</span>
-                        </div>
-                        <div class="field"></div>
-                    </div>
-                    <div class="toggle-row">
-                        <input type="checkbox" id="show_printed_on" name="show_printed_on" value="1" {"checked" if s.get('show_printed_on', 1) else ""} style="width:18px; height:18px;">
-                        <label for="show_printed_on" style="margin:0; font-size:14px;">Show “Printed on” date/time on reports</label>
-                    </div>
-                    <div class="toggle-row">
-                        <input type="checkbox" id="show_mlt_signature" name="show_mlt_signature" value="1" {"checked" if s.get('show_mlt_signature', 0) else ""} style="width:18px; height:18px;">
-                        <label for="show_mlt_signature" style="margin:0; font-size:14px;">Show MLT signature image on reports</label>
-                    </div>
-                    <div class="toggle-row">
-                        <input type="checkbox" id="show_mlt_details" name="show_mlt_details" value="1" {"checked" if s.get('show_mlt_details', 0) else ""} style="width:18px; height:18px;">
-                        <label for="show_mlt_details" style="margin:0; font-size:14px;">Show MLT name, designation &amp; registration no. on reports</label>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>MLT Name</label>
-                            <input type="text" name="mlt_name" maxlength="80" value="{html.escape(str(s.get('mlt_name') or ''), quote=True)}">
-                        </div>
-                        <div class="field">
-                            <label>MLT Designation</label>
-                            <input type="text" name="mlt_designation" maxlength="80" value="{html.escape(str(s.get('mlt_designation') or ''), quote=True)}">
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Registration No (e.g. SLMC No 1234)</label>
-                            <input type="text" name="mlt_reg_no" maxlength="60" value="{html.escape(str(s.get('mlt_reg_no') or ''), quote=True)}">
-                        </div>
-                        <div class="field"></div>
-                    </div>
-                    <div class="toggle-row">
-                        <input type="checkbox" id="default_letterhead" name="default_letterhead" value="1" {"checked" if s['default_letterhead'] else ""} style="width:18px; height:18px;">
-                        <label for="default_letterhead" style="margin:0; font-size:14px;">Show digital letterhead by default when opening a report</label>
-                    </div>
+    return _render_print_settings_page(s, success_banner)
 
-                    <h3 style="color:#0f4c81; font-size:15px; margin:26px 0 4px 0; border-top:1px solid #e2e8f0; padding-top:18px;">
-                        ✍️ MLT Signature Fine-Tuning
-                    </h3>
-                    <p style="color:#64748b; font-size:12px; margin-top:-2px;">
-                        Fine-tune the signature image's position and size on the report - no CSS editing needed. Negative values are allowed (e.g. -50 to +50).
-                    </p>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Signature Margin Top (px)</label>
-                            <input type="number" name="sig_margin_top_px" min="-50" max="50" step="1" value="{s['sig_margin_top_px']}">
-                            <span class="hint">Positive = nudge down, negative = nudge up.</span>
-                        </div>
-                        <div class="field">
-                            <label>Signature Margin Bottom (px)</label>
-                            <input type="number" name="sig_margin_bottom_px" min="-50" max="50" step="1" value="{s['sig_margin_bottom_px']}">
-                            <span class="hint">Use negative values like -30px to reduce the gap between the signature image and the name/details text below it.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Signature Margin Left (px)</label>
-                            <input type="number" name="sig_margin_left_px" min="-50" max="50" step="1" value="{s['sig_margin_left_px']}">
-                            <span class="hint">Positive = nudge right, negative = nudge left.</span>
-                        </div>
-                        <div class="field">
-                            <label>Signature Margin Right (px)</label>
-                            <input type="number" name="sig_margin_right_px" min="-50" max="50" step="1" value="{s['sig_margin_right_px']}">
-                            <span class="hint">Extra space reserved to the right of the signature image.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Signature Height (px)</label>
-                            <input type="number" name="sig_img_height_px" min="20" max="200" step="1" value="{s['sig_img_height_px']}">
-                            <span class="hint">Scales the signature image's rendered height (width adjusts proportionally via object-fit: contain).</span>
-                        </div>
-                        <div class="field"></div>
-                    </div>
 
-                    <h3 style="color:#0f4c81; font-size:15px; margin:26px 0 4px 0; border-top:1px solid #e2e8f0; padding-top:18px;">
-                        <i class="fa-solid fa-arrows-up-down-left-right"></i> FIA Graph Box Position
-                    </h3>
-                    <p style="color:#64748b; font-size:12px; margin-top:-2px;">
-                        Fine-tune nudges (in px) for the HbA1c/FIA gauge box on the report - no CSS editing needed. All default to 0 (no change from the current position).
-                    </p>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Margin Top (px)</label>
-                            <input type="number" name="fia_margin_top_px" min="-50" max="100" step="1" value="{s['fia_margin_top_px']}">
-                            <span class="hint">Positive = nudge down, negative = nudge up.</span>
-                        </div>
-                        <div class="field">
-                            <label>Margin Bottom (px)</label>
-                            <input type="number" name="fia_margin_bottom_px" min="-50" max="100" step="1" value="{s['fia_margin_bottom_px']}">
-                            <span class="hint">Extra space reserved below the graph box.</span>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field">
-                            <label>Margin Left (px)</label>
-                            <input type="number" name="fia_margin_left_px" min="-100" max="100" step="1" value="{s['fia_margin_left_px']}">
-                            <span class="hint">Positive = nudge right, negative = nudge left.</span>
-                        </div>
-                        <div class="field">
-                            <label>Margin Right (px)</label>
-                            <input type="number" name="fia_margin_right_px" min="-50" max="100" step="1" value="{s['fia_margin_right_px']}">
-                            <span class="hint">Extra space reserved to the right of the graph box (pulls it left from the page edge).</span>
-                        </div>
-                    </div>
+def _ps_field(s, name, label, hint, lo, hi, step):
+    d = DEFAULT_PRINT_SETTINGS[name]
+    return (
+        '<div class="fld"><label for="f_%s">%s</label>'
+        '<input type="number" id="f_%s" name="%s" min="%s" max="%s" step="%s" value="%s" data-default="%s" data-ps="1">'
+        '<span class="hint">%s</span></div>'
+    ) % (name, label, name, name, lo, hi, step, html.escape(str(s[name])), d, hint)
 
-                    <button type="submit" class="save-btn"><i class="fa-solid fa-check"></i> Save Settings</button>
-                    <a href="/print-settings-reset" class="reset-link" onclick="return confirm('Reset all print settings to defaults?');">Reset to defaults</a>
-                </form>
-            </div>
+
+def _ps_text(s, name, label, maxlen):
+    return (
+        '<div class="fld"><label for="f_%s">%s</label>'
+        '<input type="text" id="f_%s" name="%s" maxlength="%d" value="%s" data-default="%s" data-ps="1"></div>'
+    ) % (name, label, name, name, maxlen,
+         html.escape(str(s.get(name) or ""), quote=True),
+         html.escape(str(DEFAULT_PRINT_SETTINGS[name]), quote=True))
+
+
+def _ps_toggle(s, name, label, icon):
+    on = "checked" if s.get(name, DEFAULT_PRINT_SETTINGS[name]) else ""
+    return (
+        '<label class="tgl"><input type="checkbox" id="f_%s" name="%s" value="1" %s data-default="%d" data-ps="1">'
+        '<span class="sw"></span><span class="tx"><i class="fa-solid %s"></i> %s</span></label>'
+    ) % (name, name, on, DEFAULT_PRINT_SETTINGS[name], icon, label)
+
+
+def _render_print_settings_page(s, success_banner):
+    F = lambda *a: _ps_field(s, *a)
+    cards = []
+
+    def card(icon, title, sub, body):
+        cards.append(
+            '<section class="pcard"><header><span class="ic"><i class="fa-solid %s"></i></span>'
+            '<div><h3>%s</h3><p>%s</p></div>'
+            '<button type="button" class="mini" onclick="resetCard(this)" title="Restore this card to defaults">'
+            '<i class="fa-solid fa-rotate-left"></i></button></header><div class="body">%s</div></section>'
+            % (icon, title, sub, body))
+
+    card("fa-table-list", "Table &amp; Text", "Result rows and text sizes",
+         F("row_padding_px", "Row Padding (px)", "Vertical space in each result row", 0, 15, 1) +
+         F("line_height", "Line Height", "Space between wrapped lines", 1.0, 2.0, 0.05) +
+         F("base_font_size_px", "Base Font Size (px)", "Parameter and result text", 7, 16, 1) +
+         F("header_font_size_px", "Header Font Size (px)", "Investigation / Result / Unit headings", 7, 16, 1) +
+         F("category_note_font_size", "Notes Font Size (px)", "Category notes and interpretation text", 6, 20, 1))
+    card("fa-id-card", "Patient Box &amp; Page", "Patient details, margins, footer space",
+         F("patient_box_font_size_px", "Patient Box Font (px)", "Name, age, reference no", 7, 16, 1) +
+         F("patient_box_padding_px", "Patient Box Padding (px)", "Vertical space inside the box", 0, 15, 1) +
+         F("page_side_margin_mm", "Page Side Margins (mm)", "Left and right printable margin", 5, 30, 1) +
+         F("footer_gap_px", "Footer Gap (px)", "Space above the QR / signature footer", 0, 60, 1))
+    card("fa-user-doctor", "MLT Details", "Name, designation, registration",
+         F("mlt_signature_font_size_px", "Name Font Size (px)", "Technologist name under signature", 6, 20, 1) +
+         F("mlt_details_font_size_px", "Details Font Size (px)", "Designation and reg. no lines", 6, 20, 1) +
+         _ps_text(s, "mlt_name", "MLT Name", 80) +
+         _ps_text(s, "mlt_designation", "MLT Designation", 80) +
+         _ps_text(s, "mlt_reg_no", "Registration No (e.g. SLMC No 1234)", 60))
+    card("fa-signature", "Signature Fine-Tune", "Position and size of the signature image",
+         F("sig_margin_top_px", "Margin Top (px)", "+ down, - up", -50, 50, 1) +
+         F("sig_margin_bottom_px", "Margin Bottom (px)", "Negative pulls the name closer", -50, 50, 1) +
+         F("sig_margin_left_px", "Margin Left (px)", "+ right, - left", -50, 50, 1) +
+         F("sig_margin_right_px", "Margin Right (px)", "Extra space on the right", -50, 50, 1) +
+         F("sig_img_height_px", "Image Height (px)", "Width follows automatically", 20, 200, 1))
+    card("fa-chart-simple", "FIA Graph Position", "HbA1c / FIA gauge box nudges",
+         F("fia_margin_top_px", "Margin Top (px)", "+ down, - up", -50, 100, 1) +
+         F("fia_margin_bottom_px", "Margin Bottom (px)", "Space below the graph", -50, 100, 1) +
+         F("fia_margin_left_px", "Margin Left (px)", "+ right, - left", -100, 100, 1) +
+         F("fia_margin_right_px", "Margin Right (px)", "Pulls the graph left from the edge", -50, 100, 1))
+    card("fa-toggle-on", "Show / Hide", "What appears on the report",
+         _ps_toggle(s, "show_printed_on", "Show &ldquo;Printed on&rdquo; date/time", "fa-clock") +
+         _ps_toggle(s, "show_mlt_signature", "Show MLT signature image", "fa-signature") +
+         _ps_toggle(s, "show_mlt_details", "Show MLT name, designation &amp; reg. no", "fa-id-badge") +
+         _ps_toggle(s, "default_letterhead", "Digital letterhead by default", "fa-file-lines"))
+
+    page = _PS_PAGE_TEMPLATE
+    page = page.replace("__BANNER__", success_banner)
+    page = page.replace("__CARDS__", "\n".join(cards))
+    return HTMLResponse(page)
+
+
+_PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print Layout Settings</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+*{box-sizing:border-box;}
+body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;
+ background:radial-gradient(1200px 500px at 10% -10%,#dbeafe 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#e0e7ff 0,transparent 55%),#eef2f9;min-height:100vh;}
+.wrap{max-width:1380px;margin:0 auto;}
+.back{display:inline-block;margin-bottom:12px;color:#0f4c81;text-decoration:none;font-weight:700;}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px;}
+.top h1{margin:0;font-size:24px;color:#0f3d6e;display:flex;align-items:center;gap:10px;}
+.top p{margin:0;color:#64748b;font-size:13px;flex:1;min-width:240px;}
+.banner{background:linear-gradient(180deg,#dcfce7,#bbf7d0);color:#166534;padding:11px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:14px;
+ box-shadow:0 6px 14px rgba(22,101,52,.15),inset 0 1px 0 #fff;}
+.presets{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.presets span{font-size:12px;font-weight:700;color:#475569;}
+.pbtn{border:0;border-radius:10px;padding:8px 14px;font-weight:700;font-size:12.5px;cursor:pointer;color:#0f3d6e;
+ background:linear-gradient(180deg,#fff,#e2e8f0);box-shadow:0 3px 0 #b6c2d4,0 6px 10px rgba(15,23,42,.12);transition:.12s;}
+.pbtn:active{transform:translateY(3px);box-shadow:0 0 0 #b6c2d4,0 2px 4px rgba(15,23,42,.15);}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;perspective:1400px;}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:700px){.grid{grid-template-columns:1fr;}}
+.pcard{background:linear-gradient(160deg,#fff 0,#f1f5fb 100%);border-radius:18px;border:1px solid #dbe4f0;border-bottom:5px solid #c3d0e4;
+ box-shadow:0 18px 30px -12px rgba(15,61,110,.28),0 4px 8px rgba(15,23,42,.06),inset 0 1px 0 #fff;
+ transform:rotateX(2deg);transform-origin:50% 100%;transition:transform .2s,box-shadow .2s;overflow:hidden;}
+.pcard:hover{transform:rotateX(0) translateY(-5px);box-shadow:0 26px 38px -14px rgba(15,61,110,.38),0 6px 12px rgba(15,23,42,.08),inset 0 1px 0 #fff;}
+.pcard header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:linear-gradient(180deg,#1e5fa8,#0f4c81);color:#fff;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18);}
+.pcard header h3{margin:0;font-size:15px;}
+.pcard header p{margin:1px 0 0;font-size:11.5px;opacity:.82;}
+.pcard header>div{flex:1;}
+.ic{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:16px;
+ background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,.08));box-shadow:0 3px 6px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.4);}
+.mini{border:0;width:30px;height:30px;border-radius:9px;cursor:pointer;color:#fff;background:rgba(255,255,255,.18);}
+.mini:hover{background:rgba(255,255,255,.32);}
+.body{padding:16px;display:grid;gap:13px;}
+.fld label{display:block;font-size:12.5px;font-weight:700;color:#334155;margin-bottom:5px;}
+.fld input{width:100%;padding:9px 11px;border:1px solid #c5d1e3;border-radius:10px;font-size:14px;background:#fbfdff;color:#0f172a;
+ box-shadow:inset 0 2px 4px rgba(15,23,42,.08);outline:none;font-family:inherit;}
+.fld input:focus{border-color:#2563eb;box-shadow:inset 0 2px 4px rgba(15,23,42,.06),0 0 0 3px rgba(37,99,235,.18);}
+.fld input.bad{border-color:#ef4444;background:#fff5f5;}
+.fld input.chg{border-left:4px solid #f59e0b;}
+.hint{display:block;font-size:11px;color:#94a3b8;margin-top:3px;}
+.tgl{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;cursor:pointer;background:#f8fafc;
+ box-shadow:inset 0 2px 4px rgba(15,23,42,.07);}
+.tgl input{display:none;}
+.sw{width:42px;height:24px;border-radius:99px;background:#cbd5e1;position:relative;flex:none;box-shadow:inset 0 2px 4px rgba(0,0,0,.25);transition:.15s;}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.35);transition:.15s;}
+.tgl input:checked+.sw{background:#16a34a;}
+.tgl input:checked+.sw::after{left:21px;}
+.tx{font-size:13px;font-weight:600;color:#334155;}
+.preview{margin-top:24px;display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:22px;align-items:start;}
+@media(max-width:1000px){.preview{grid-template-columns:1fr;}}
+.pv-info{background:linear-gradient(160deg,#fff,#f1f5fb);border-radius:18px;border:1px solid #dbe4f0;border-bottom:5px solid #c3d0e4;padding:18px 20px;
+ box-shadow:0 18px 30px -12px rgba(15,61,110,.28);}
+.pv-info h3{margin:0 0 6px;color:#0f3d6e;}
+.pv-info li{margin:5px 0;font-size:13px;color:#475569;}
+.stage{background:linear-gradient(160deg,#cbd5e1,#e2e8f0);border-radius:18px;padding:18px;display:flex;justify-content:center;box-shadow:inset 0 3px 8px rgba(15,23,42,.18);}
+#sheet{width:420px;height:594px;background:#fff;position:relative;box-shadow:0 14px 26px rgba(15,23,42,.35),0 2px 0 #fff inset;
+ font-family:'Courier New',Courier,monospace;color:#000;overflow:hidden;}
+#sheet .lh{position:absolute;left:0;right:0;top:0;height:76px;background:repeating-linear-gradient(45deg,#eef2f7,#eef2f7 6px,#f8fafc 6px,#f8fafc 12px);
+ color:#94a3b8;font-size:9px;display:flex;align-items:center;justify-content:center;font-family:'Segoe UI',Arial;}
+#sheet .in{position:absolute;top:76px;bottom:20px;left:30px;right:30px;display:flex;flex-direction:column;}
+#sheet .pt{border:1px solid #000;margin-bottom:6px;}
+#sheet .pt div{padding:2px 4px;}
+#sheet table{border-collapse:collapse;width:100%;}
+#sheet th{border-top:1px solid #000;border-bottom:1px solid #000;text-align:left;}
+#sheet .end{text-align:center;font-size:7px;font-weight:700;margin:5px 0;letter-spacing:.7px;}
+#sheet .ft{margin-top:auto;}
+#sheet .bs{display:flex;justify-content:space-between;align-items:flex-end;}
+#sheet .qr{width:38px;height:38px;border:2px dashed #475569;font-size:7px;display:flex;align-items:center;justify-content:center;}
+#sheet .sg{text-align:center;}
+#sheet .sgi{background:#dbeafe;border:1px dashed #3b82f6;margin:0 auto;font-size:7px;display:flex;align-items:center;justify-content:center;width:70px;}
+#sheet .fia{border:1px dashed #a855f7;color:#7e22ce;font-size:7px;text-align:center;padding:3px;margin-top:4px;}
+#sheet .po{text-align:left;font-weight:400;margin-top:5px;}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;gap:12px;align-items:center;padding:12px;
+ background:rgba(255,255,255,.92);backdrop-filter:blur(6px);border-top:1px solid #dbe4f0;box-shadow:0 -8px 20px rgba(15,23,42,.1);}
+.save{border:0;border-radius:12px;padding:12px 30px;font-weight:800;font-size:15px;color:#fff;cursor:pointer;
+ background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 4px 0 #0a3560,0 8px 14px rgba(15,76,129,.35);}
+.save:active{transform:translateY(4px);box-shadow:0 0 0 #0a3560;}
+.reset{color:#64748b;text-decoration:none;font-size:13px;font-weight:600;}
+#dirty{display:none;background:#fef3c7;color:#92400e;border-radius:99px;padding:5px 12px;font-size:12px;font-weight:700;}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <a href="/dashboard" class="back">&larr; Back to Dashboard</a>
+ <div class="top">
+  <h1><i class="fa-solid fa-sliders"></i> Print Layout Settings</h1>
+  <p>Adjust how printed / PDF lab reports look. Changes apply to every report immediately after saving. The preview on the bottom updates live.</p>
+  <div class="presets"><span>Presets:</span>
+   <button type="button" class="pbtn" onclick="preset('compact')">Compact</button>
+   <button type="button" class="pbtn" onclick="preset('standard')">Standard</button>
+   <button type="button" class="pbtn" onclick="preset('comfortable')">Comfortable</button>
+  </div>
+ </div>
+ __BANNER__
+ <form id="psf" action="/print-settings" method="post">
+  <div class="grid">
+  __CARDS__
+  </div>
+
+  <div class="preview">
+   <div class="pv-info">
+    <h3><i class="fa-solid fa-eye"></i> Live preview</h3>
+    <ul>
+     <li>The sheet shows row spacing, font sizes, side margins, footer gap, signature and FIA graph nudges as you type.</li>
+     <li>Report font is <b>Courier New</b> on screen, print and PDF.</li>
+     <li>&ldquo;Printed on&rdquo; sits at the bottom-left in normal weight.</li>
+     <li>Out-of-range numbers turn red and are corrected automatically when you leave the box. The server also clamps every value on save.</li>
+     <li>An orange bar on a field means it differs from the default.</li>
+    </ul>
+   </div>
+   <div class="stage">
+    <div id="sheet">
+     <div class="lh">LETTERHEAD AREA</div>
+     <div class="in">
+      <div class="pt" id="pv_pt"><div>Name : SAMPLE PATIENT &nbsp; Age : 45Y</div><div>Ref No : 000123 &nbsp; Date : 01/12/2026</div></div>
+      <table id="pv_tb">
+       <thead><tr><th>Investigation</th><th>Result</th><th>Unit</th><th>Ref. Range</th></tr></thead>
+       <tbody>
+        <tr><td>Total Cholesterol</td><td>182</td><td>mg/dL</td><td>&lt; 200</td></tr>
+        <tr><td>Triglycerides</td><td>150</td><td>mg/dL</td><td>&lt; 150</td></tr>
+        <tr><td>HDL Cholesterol</td><td>50</td><td>mg/dL</td><td>&gt; 40</td></tr>
+        <tr><td>LDL Cholesterol</td><td>102</td><td>mg/dL</td><td>&lt; 100</td></tr>
+        <tr><td>VLDL Cholesterol</td><td>30</td><td>mg/dL</td><td>2 - 30</td></tr>
+        <tr><td>TG / HDL Ratio</td><td>3.0</td><td>ratio</td><td>&lt; 2.0</td></tr>
+       </tbody>
+      </table>
+      <div class="fia" id="pv_fia">FIA graph box</div>
+      <div class="end">*** END OF REPORT ***</div>
+      <div class="ft" id="pv_ft">
+       <div class="bs">
+        <div class="qr">QR</div>
+        <div class="sg">
+         <div class="sgi" id="pv_sig">signature</div>
+         <div id="pv_nm">&nbsp;</div><div id="pv_ds">&nbsp;</div>
         </div>
-    </body>
-    </html>
-    """
+       </div>
+       <div class="po" id="pv_po">Printed on: 01/12/2026 12:45 AM</div>
+      </div>
+     </div>
+    </div>
+   </div>
+  </div>
+
+  <div class="bar">
+   <span id="dirty"><i class="fa-solid fa-circle-exclamation"></i> Unsaved changes</span>
+   <button type="submit" class="save"><i class="fa-solid fa-check"></i> Save Settings</button>
+   <a href="/print-settings-reset" class="reset" onclick="return confirm('Reset all print settings to defaults?');">Reset to defaults</a>
+  </div>
+ </form>
+</div>
+<script>
+(function(){
+ var form=document.getElementById('psf'), K=420/210/0.2646; /* sheet px per CSS px */
+ K=0.529;
+ var dirty=false;
+ function el(n){return form.elements[n];}
+ function num(n){var v=parseFloat(el(n).value);return isNaN(v)?parseFloat(el(n).dataset.default):v;}
+ function on(n){return el(n).checked;}
+ function clampField(i){
+  if(i.type!=='number')return;
+  var v=parseFloat(i.value),lo=parseFloat(i.min),hi=parseFloat(i.max);
+  if(isNaN(v)){i.value=i.dataset.default;v=parseFloat(i.value);}
+  i.classList.toggle('bad',v<lo||v>hi);
+  return v;
+ }
+ function render(){
+  var sh=document.getElementById('sheet'),mm=2;
+  var rp=num('row_padding_px')*K,bf=num('base_font_size_px')*K,hf=num('header_font_size_px')*K,lh=num('line_height');
+  var pf=num('patient_box_font_size_px')*K,pp=num('patient_box_padding_px')*K;
+  var inn=sh.querySelector('.in'),side=num('page_side_margin_mm')*mm;
+  inn.style.left=side+'px';inn.style.right=side+'px';
+  var tb=document.getElementById('pv_tb');
+  tb.style.fontSize=bf+'px';tb.style.lineHeight=lh;
+  [].forEach.call(tb.querySelectorAll('td'),function(c){c.style.padding=rp+'px 3px';});
+  [].forEach.call(tb.querySelectorAll('th'),function(c){c.style.padding=rp+'px 3px';c.style.fontSize=hf+'px';});
+  var pt=document.getElementById('pv_pt');pt.style.fontSize=pf+'px';
+  [].forEach.call(pt.children,function(c){c.style.padding=pp+'px 4px';});
+  document.getElementById('pv_ft').style.paddingTop=(num('footer_gap_px')*K)+'px';
+  var sg=document.getElementById('pv_sig');
+  sg.style.height=(num('sig_img_height_px')*K)+'px';
+  sg.style.margin=(num('sig_margin_top_px')*K)+'px '+(num('sig_margin_right_px')*K)+'px '+(num('sig_margin_bottom_px')*K)+'px '+(num('sig_margin_left_px')*K)+'px';
+  sg.style.display=on('show_mlt_signature')?'flex':'none';
+  var nm=document.getElementById('pv_nm'),ds=document.getElementById('pv_ds'),show=on('show_mlt_details');
+  nm.style.fontSize=(num('mlt_signature_font_size_px')*K)+'px';ds.style.fontSize=(num('mlt_details_font_size_px')*K)+'px';
+  nm.textContent=show?(el('mlt_name').value||'MLT Name'):' ';
+  ds.textContent=show?((el('mlt_designation').value||'')+' '+(el('mlt_reg_no').value||'')):' ';
+  var fia=document.getElementById('pv_fia');
+  fia.style.margin=(4+num('fia_margin_top_px')*K)+'px '+(num('fia_margin_right_px')*K)+'px '+(num('fia_margin_bottom_px')*K)+'px '+(num('fia_margin_left_px')*K)+'px';
+  var po=document.getElementById('pv_po');po.style.display=on('show_printed_on')?'block':'none';po.style.fontSize=(8.5*K)+'px';
+ }
+ function mark(){
+  [].forEach.call(form.querySelectorAll('[data-ps]'),function(i){
+   var d=i.dataset.default,cur=i.type==='checkbox'?(i.checked?'1':'0'):i.value;
+   if(i.type==='number'){cur=String(parseFloat(cur));d=String(parseFloat(d));}
+   i.classList.toggle('chg',i.type!=='checkbox'&&cur!==d);
+  });
+ }
+ form.addEventListener('input',function(e){clampField(e.target);render();mark();dirty=true;document.getElementById('dirty').style.display='inline-block';});
+ form.addEventListener('change',function(e){
+  var i=e.target;
+  if(i.type==='number'){var v=clampField(i);var lo=parseFloat(i.min),hi=parseFloat(i.max);
+   if(v<lo)i.value=lo;if(v>hi)i.value=hi;i.classList.remove('bad');}
+  render();mark();
+ });
+ form.addEventListener('submit',function(){dirty=false;});
+ window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue='';}});
+ window.resetCard=function(btn){
+  var c=btn.closest('.pcard');
+  [].forEach.call(c.querySelectorAll('[data-ps]'),function(i){
+   if(i.type==='checkbox')i.checked=i.dataset.default==='1';else i.value=i.dataset.default;
+  });
+  render();mark();dirty=true;document.getElementById('dirty').style.display='inline-block';
+ };
+ var P={
+  compact:{row_padding_px:2,line_height:1.15,base_font_size_px:10,header_font_size_px:10,footer_gap_px:10},
+  standard:{row_padding_px:4,line_height:1.25,base_font_size_px:11,header_font_size_px:11,footer_gap_px:18},
+  comfortable:{row_padding_px:6,line_height:1.4,base_font_size_px:12,header_font_size_px:12,footer_gap_px:24}
+ };
+ window.preset=function(n){
+  var p=P[n];for(var k in p){el(k).value=p[k];}
+  render();mark();dirty=true;document.getElementById('dirty').style.display='inline-block';
+ };
+ render();mark();
+})();
+</script>
+</body>
+</html>
+"""
 
 
 @app.post("/print-settings")
@@ -14351,8 +14454,9 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 --dynamic-mlt-details-font: {print_settings['mlt_details_font_size_px']}px;
                 --dynamic-category-note-font: {print_settings['category_note_font_size']}px;
             }}
-            body {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; }}
-            .report-page, .report-page * {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size) !important; }}
+            body {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; }}
+            body *, .action-bar, .action-bar * {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; }}
+            .report-page, .report-page * {{ font-family: 'Courier New', Courier, 'Liberation Mono', 'Nimbus Mono PS', monospace !important; font-size: var(--dynamic-font-size) !important; }}
             .action-bar {{ max-width: 800px; margin: 0 auto 15px auto; background: white; padding: 10px 20px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }}
             .btn {{ background: #333; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; text-decoration: none; font-size: 13px; }}
             .btn:hover {{ background: #000; }}
@@ -14612,10 +14716,11 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                block (not centered under the whole page), with a
                one-line gap, and no divider line above it. */
             .printed-on-line {{
-                margin-top: 14px;
-                text-align: center;
+                margin-top: 8px;
+                width: 100%;
+                text-align: left;
                 font-size: 8.5px !important;
-                font-weight: 700;
+                font-weight: 400 !important;
                 color: #000;
             }}
 
@@ -14634,7 +14739,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                        page 2 normally (no overflow:hidden anywhere). */
                     min-height: 296mm;
                     box-sizing: border-box;
-                    padding: 38mm 15mm 15mm 15mm; border: none; 
+                    padding: 38mm var(--dynamic-side-margin) 15mm var(--dynamic-side-margin); border: none; 
                     page-break-after: avoid; break-after: avoid;
                     page-break-inside: avoid; break-inside: avoid;
                     -webkit-print-color-adjust: exact; print-color-adjust: exact; 
@@ -14767,9 +14872,9 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                     <div class="sig-wrapper-new">
                         {mlt_signature_html}
                         {mlt_details_html}
-                        {"<div class=\"printed-on-line\">Printed on: " + printed_on + "</div>" if print_settings.get("show_printed_on", 1) else ""}
                     </div>
                 </div>
+                {"<div class=\"printed-on-line\">Printed on: " + printed_on + "</div>" if print_settings.get("show_printed_on", 1) else ""}
             </div>
         </div>
 
