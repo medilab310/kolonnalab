@@ -5338,27 +5338,34 @@ def add_patient_page(request: Request, saved_id: int = None):
         </label>
     """ for t in tests])
 
-    # Packages are shown at the top of the same test box. Ticking one
-    # lists the package and all of its tests in the "Selected Tests" panel.
+    # Packages live in their own small box on the right side of the form.
+    # Ticking one adds the package and every test inside it to the patient
+    # (the server expands it exactly as before - price handling unchanged).
     import json as _json
-    package_section = ""
     pkg_rows = ""
     for p in packages:
         if not p["tests"]:
             continue
         payload = html.escape(_json.dumps([{"id": t[0], "name": t[1]} for t in p["tests"]]), quote=True)
-        search_blob = html.escape((p["name"] + " " + " ".join(str(t[1]) for t in p["tests"])).lower(), quote=True)
+        test_names = ", ".join(str(t[1]) for t in p["tests"])
+        search_blob = html.escape((p["name"] + " " + test_names).lower(), quote=True)
+        price_txt = (" &middot; Rs. " + format(float(p["price"]), ",.2f")) if p.get("price") is not None else ""
         pkg_rows += f"""
-        <label class="test-item pkg-item" data-name="{search_blob}" data-label="{html.escape(p['name'], quote=True)}" data-pkg-tests="{payload}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-weight: normal; cursor: pointer; font-size: 14px;">
-            <input type="checkbox" name="package_ids" value="{p['id']}" style="width: 16px; height: 16px; accent-color: #b45309;">
-            <span>&#128230; <b>{html.escape(p['name'])}</b> <small style="color:#92400e;">({len(p['tests'])} tests{(' &middot; Rs. ' + format(float(p['price']), ',.2f')) if p.get('price') is not None else ''})</small></span>
+        <label class="pk-card" data-name="{search_blob}" data-label="{html.escape(p['name'], quote=True)}" data-pkg-tests="{payload}" title="{html.escape(test_names, quote=True)}">
+            <input type="checkbox" name="package_ids" value="{p['id']}" form="regForm">
+            <span class="pk-main"><b>{html.escape(p['name'])}</b><small>{len(p['tests'])} test{'s' if len(p['tests']) != 1 else ''}{price_txt}</small></span>
+            <span class="pk-tick">&#10003;</span>
         </label>"""
-    if pkg_rows:
-        package_section = (
-            '<div class="grp-head">&#128230; Packages</div>' + pkg_rows +
-            '<div class="grp-head">&#129514; Individual Tests</div>'
-        )
-    test_checkboxes = package_section + test_checkboxes
+    if not pkg_rows:
+        pkg_rows = '<em class="rs-empty">No packages yet. Create them in Test Packages.</em>'
+    pkg_search = ('<input type="text" id="pkgSearch" class="pk-search" placeholder="Search packages..." autocomplete="off">'
+                  if pkg_rows.count("pk-card") > 5 else "")
+    package_box_html = (
+        '<aside class="reg-side reg-right"><div class="rs-h"><span>&#128230; Test Packages</span>'
+        '<button type="button" class="pk-clear" id="pkgClear">Clear</button></div>'
+        '<div class="pk-hint">Tick a package to add all its tests to this patient.</div>'
+        + pkg_search + '<div id="pkgList">' + pkg_rows + '</div></aside>'
+    )
 
     return f"""
     <!DOCTYPE html>
@@ -5466,7 +5473,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
     background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'><g fill='none' stroke='%237dd3fc' stroke-opacity='.09' stroke-width='2' stroke-linecap='round'><path d='M48 32v20M38 42h20'/><circle cx='13' cy='15' r='5'/><path d='M74 70l7 7M81 70l-7 7'/><path d='M10 76q6-8 12 0t12 0'/><circle cx='80' cy='18' r='2'/></g></svg>");
 }}
 .reg-wrap > * {{ position: relative; z-index: 1; }}
-.reg-wrap .form-card {{ width: 100%; margin: 0; }}
+.reg-wrap .form-card {{ width: 100%; margin: 0; box-sizing: border-box; }}
 .reg-side {{
     background: var(--card,#fff); border: 1px solid var(--border,#dbe4ef); border-radius: 14px;
     padding: 14px 16px; box-shadow: var(--shadow,0 6px 20px rgba(15,76,129,.1)); color: var(--text,#1e293b);
@@ -5489,9 +5496,31 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 .rs-row a {{ color: var(--primary,#0f4c81); font-weight: 700; font-size: 12px; text-decoration: none; white-space: nowrap; }}
 .rs-row a:hover {{ text-decoration: underline; }}
 .rs-empty {{ color: var(--muted,#64748b); font-style: normal; }}
+.reg-right {{ position: sticky; top: 12px; max-width: 290px; }}
+.pk-hint {{ font-size: 11.5px; color: var(--muted,#64748b); margin: -2px 0 8px; }}
+.pk-search {{ width: 100%; box-sizing: border-box; height: 34px; padding: 6px 10px; margin-bottom: 8px; border: 1px solid var(--border,#cbd5e1); border-radius: 9px; font-family: inherit; font-size: 13px; background: var(--card,#fff); color: var(--text,#1e293b); outline: none; }}
+.pk-clear {{ border: 0; background: transparent; color: #dc2626; font-weight: 700; font-size: 12px; cursor: pointer; text-decoration: underline; padding: 0; text-transform: none; letter-spacing: 0; }}
+#pkgList {{ max-height: 430px; overflow-y: auto; display: grid; gap: 7px; }}
+.pk-card {{ display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 11px; cursor: pointer; background: #fffbeb; border: 1px solid #fde68a; color: #78350f; transition: transform .12s, box-shadow .12s, background .12s; }}
+.pk-card:hover {{ transform: translateY(-1px); box-shadow: 0 4px 10px rgba(180,83,9,.15); }}
+.pk-card input {{ display: none; }}
+.pk-main {{ flex: 1; min-width: 0; }}
+.pk-main b {{ display: block; font-size: 13.5px; }}
+.pk-main small {{ color: #92400e; font-size: 11.5px; }}
+.pk-tick {{ width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fcd34d; display: flex; align-items: center; justify-content: center; font-size: 13px; color: transparent; flex: none; background: #fff; }}
+.pk-card.on {{ background: #fef3c7; border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,.3); }}
+.pk-card.on .pk-tick {{ background: #f59e0b; border-color: #f59e0b; color: #fff; }}
+[data-theme="dark"] .pk-card {{ background: rgba(245,158,11,.12); border-color: rgba(245,158,11,.35); color: #fde68a; }}
+[data-theme="dark"] .pk-main small {{ color: #fcd34d; }}
+[data-theme="dark"] .pk-card.on {{ background: rgba(245,158,11,.26); }}
+.test-item.in-pkg {{ background: #fffbeb; }}
+.test-item .pk-badge {{ margin-left: auto; font-size: 11px; font-weight: 700; color: #b45309; white-space: nowrap; }}
 @media (max-width: 1400px) {{
     .reg-wrap {{ grid-template-columns: minmax(0,640px); justify-content: center; }}
-    .reg-side {{ display: none; }}
+    .reg-spacer {{ display: none; }}
+    .reg-right {{ order: -1; position: static; max-width: 640px; justify-self: center; }}
+    #pkgList {{ display: flex; flex-wrap: wrap; max-height: 150px; }}
+    .pk-card {{ flex: 1 1 200px; }}
 }}
 @media (max-width: 600px) {{
     .reg-wrap {{ padding: 0; background: none; display: block; }}
@@ -5519,7 +5548,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
     </head>
     <body>
         <div class="reg-wrap">
-        <aside class="reg-side reg-left"><div class="rs-brand">KOLONNA<small>LABORATORY</small></div><div class="rs-stat"><b id="rsCount">0</b><span>Registered today</span></div><div class="rs-stat"><b>#{next_id}</b><span>Next Ref No</span></div><div class="rs-tip"><b>Quick tips</b><ul><li>Type the phone number first - returning patients auto-fill.</li><li>Tick a package to add all its tests.</li><li>After saving, use Go to Billing to take the payment.</li></ul></div></aside>
+        <div class="reg-spacer"></div>
         <div class="form-card">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
             <h2>
@@ -5527,10 +5556,10 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 <span class="ref-badge">Ref No: #{next_id}</span>
             </h2>
             {success_banner}
-            <form action="/add-patient" method="post" onsubmit="return confirmNoTests()">
+            <form id="regForm" action="/add-patient" method="post" onsubmit="return confirmNoTests()">
                 <div class="form-group" style="margin-bottom: 10px;">
                     <label>Manual Bill No.:</label>
-                    <input type="text" name="manual_bill_no" inputmode="numeric" maxlength="4" pattern="[0-9]{{1,4}}"
+                    <input type="text" name="manual_bill_no" id="manualBillInput" inputmode="numeric" maxlength="4" pattern="[0-9]{{1,4}}"
                            placeholder="e.g. 042" style="max-width: 150px;">
                 </div>
                 <div class="form-group row-group">
@@ -5595,7 +5624,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 
                 <div class="form-group">
                     <label>Select Required Tests:</label>
-                    <input type="text" id="testSearchInput" class="test-search" placeholder="Type to search tests..." onkeyup="filterTests()">
+                    <input type="text" id="testSearchInput" class="test-search" placeholder="Type to search tests... (Enter = tick first match)" onkeyup="filterTests()" autocomplete="off">
                     <div class="test-box" id="testContainer">
                         {test_checkboxes}
                     </div>
@@ -5605,10 +5634,10 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                     </div>
                 </div>
 
-                <button type="submit" class="btn-save">Save & Register Patient</button>
+                <button type="submit" class="btn-save" id="saveBtn">Save & Register Patient</button>
             </form>
         </div>
-        <aside class="reg-side reg-right"><div class="rs-h"><span>Today's Registrations</span><span id="rsN"></span></div><div id="rsList"><em class="rs-empty">Loading...</em></div></aside>
+        {package_box_html}
         </div>
 
         <script>
@@ -5699,12 +5728,12 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 const list = document.getElementById("selList");
                 list.innerHTML = "";
                 const unique = new Set();
-                const pkgBoxes = document.querySelectorAll('#testContainer input[name="package_ids"]:checked');
+                const pkgBoxes = document.querySelectorAll('input[name="package_ids"]:checked');
                 const testBoxes = document.querySelectorAll('#testContainer input[name="test_ids"]:checked');
                 testBoxes.forEach(cb => unique.add(String(cb.value)));
 
                 pkgBoxes.forEach(cb => {{
-                    const lab = cb.closest(".test-item");
+                    const lab = cb.closest("[data-pkg-tests]");
                     let tests = [];
                     try {{ tests = JSON.parse(lab.getAttribute("data-pkg-tests") || "[]"); }} catch (e) {{ tests = []; }}
                     tests.forEach(t => unique.add(String(t.id)));
@@ -5761,40 +5790,88 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 }});
                 if (!pkgBoxes.length && !testBoxes.length) list.innerHTML = '<em style="font-size:12px; color:#64748b;">No tests selected yet</em>';
                 document.getElementById("selCount").textContent = unique.size;
+
+                // Package cards: highlight ticked ones; mark the individual
+                // tests that are already covered by a ticked package.
+                document.querySelectorAll("#pkgList .pk-card").forEach(c => c.classList.toggle("on", c.querySelector("input").checked));
+                const covered = new Set();
+                pkgBoxes.forEach(cb => {{
+                    try {{ JSON.parse(cb.closest("[data-pkg-tests]").getAttribute("data-pkg-tests") || "[]").forEach(t => covered.add(String(t.id))); }} catch (e) {{}}
+                }});
+                document.querySelectorAll("#testContainer .test-item").forEach(item => {{
+                    const cb = item.querySelector('input[name="test_ids"]');
+                    const inPkg = !!cb && covered.has(String(cb.value));
+                    item.classList.toggle("in-pkg", inPkg);
+                    let badge = item.querySelector(".pk-badge");
+                    if (inPkg && !badge) {{ badge = document.createElement("span"); badge.className = "pk-badge"; badge.textContent = "📦 in package"; item.appendChild(badge); }}
+                    if (!inPkg && badge) badge.remove();
+                }});
             }}
             document.getElementById("testContainer").addEventListener("change", updateSelected);
-            document.getElementById("clearSel").onclick = () => {{ document.querySelectorAll('#testContainer input:checked').forEach(c => c.checked = false); updateSelected(); }};
+            const _pkgList = document.getElementById("pkgList");
+            if (_pkgList) _pkgList.addEventListener("change", updateSelected);
+            const _pkgClear = document.getElementById("pkgClear");
+            if (_pkgClear) _pkgClear.onclick = () => {{ document.querySelectorAll('input[name="package_ids"]:checked').forEach(c => c.checked = false); updateSelected(); }};
+            const _pkgSearch = document.getElementById("pkgSearch");
+            if (_pkgSearch) _pkgSearch.addEventListener("input", () => {{
+                const q = _pkgSearch.value.toLowerCase();
+                document.querySelectorAll("#pkgList .pk-card").forEach(c => {{ c.style.display = c.getAttribute("data-name").includes(q) ? "" : "none"; }});
+            }});
+            document.getElementById("clearSel").onclick = () => {{ document.querySelectorAll('#testContainer input:checked, input[name="package_ids"]:checked').forEach(c => c.checked = false); updateSelected(); }};
+
+            // Enter key = move to the next field (instead of submitting the
+            // form). In the test search box, Enter ticks the first visible
+            // match; Enter on an empty search jumps to the Save button.
+            (function () {{
+                const form = document.getElementById("regForm");
+                function fields() {{
+                    return Array.from(form.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]), select'))
+                        .filter(el => !el.disabled && el.offsetParent !== null);
+                }}
+                form.addEventListener("keydown", function (e) {{
+                    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
+                    const el = e.target;
+                    if (el.tagName === "BUTTON" || el.tagName === "TEXTAREA" || el.type === "submit") return;
+                    e.preventDefault();
+                    if (el.id === "testSearchInput") {{
+                        if (el.value.trim() !== "") {{
+                            const first = Array.from(document.querySelectorAll("#testContainer .test-item"))
+                                .find(it => it.style.display !== "none");
+                            if (first) {{
+                                const cb = first.querySelector('input[name="test_ids"]');
+                                if (cb) {{ cb.checked = true; updateSelected(); }}
+                            }}
+                            el.value = ""; filterTests(); el.focus();
+                        }} else {{
+                            document.getElementById("saveBtn").focus();
+                        }}
+                        return;
+                    }}
+                    const list = fields();
+                    const idx = list.indexOf(el);
+                    if (idx > -1 && idx < list.length - 1) {{
+                        const nxt = list[idx + 1];
+                        nxt.focus();
+                        if (nxt.select && nxt.tagName === "INPUT") nxt.select();
+                    }} else {{
+                        document.getElementById("saveBtn").focus();
+                    }}
+                }});
+            }})();
 
             function confirmNoTests() {{
-                const n = document.querySelectorAll('#testContainer input[name="test_ids"]:checked, #testContainer input[name="package_ids"]:checked').length;
+                const n = document.querySelectorAll('#testContainer input[name="test_ids"]:checked, input[name="package_ids"]:checked').length;
                 if (n === 0) return confirm("No tests are selected. Save this patient without any tests?");
                 return true;
             }}
 
             
-(async function loadToday() {{
-    try {{
-        const r = await fetch('/api/registrations/today');
-        const d = await r.json();
-        if (!d.ok) return;
-        const cnt = document.getElementById('rsCount'); if (cnt) cnt.textContent = d.total;
-        const n = document.getElementById('rsN'); if (n) n.textContent = d.total;
-        const list = document.getElementById('rsList'); if (!list) return;
-        list.innerHTML = '';
-        if (!d.items.length) {{ list.innerHTML = '<em class="rs-empty">No patients registered yet today.</em>'; return; }}
-        d.items.forEach(p => {{
-            const row = document.createElement('div'); row.className = 'rs-row';
-            const left = document.createElement('div');
-            const b = document.createElement('b'); b.textContent = p.name;
-            const sm = document.createElement('small'); sm.textContent = p.ref + ' \u00b7 ' + p.time + ' \u00b7 ' + p.tests + ' test(s)';
-            left.appendChild(b); left.appendChild(sm); row.appendChild(left);
-            if (d.can_bill) {{ const a = document.createElement('a'); a.href = '/billing?pid=' + p.id; a.textContent = 'Billing \u2192'; row.appendChild(a); }}
-            list.appendChild(row);
-        }});
-    }} catch (e) {{}}
-}})();
 
-            window.onload = function() {{ autoSelectGender(); updateSelected(); }};
+
+            window.onload = function() {{
+                autoSelectGender(); updateSelected();
+                if (window.innerWidth > 900) {{ const f = document.getElementById("manualBillInput"); if (f) f.focus(); }}
+            }};
         </script>
     </body>
     </html>
@@ -13108,8 +13185,7 @@ def _render_print_settings_page(s, success_banner):
          F("base_font_size_px", "Base Font Size (px)", "Parameter and result text", 7, 16, 1) +
          F("header_font_size_px", "Header Font Size (px)", "Investigation / Result / Unit headings", 7, 16, 1))
     card("fa-up-down", "Report Position &amp; Barcode", "Move the whole report up/down, barcode size",
-         F("report_shift_y_mm", "Move Report Up / Down (mm)", "+ moves down, - moves up (whole report: patient box to footer)", -30, 30, 0.5) +
-         _ps_toggle(s, "report_shift_letterhead", "Move digital letterhead together", "fa-link") +
+         F("report_shift_y_mm", "Move Report Up / Down (mm)", "+ moves down, - moves up (report content only - letterhead stays fixed)", -30, 30, 0.5) +
          F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 400, 5) +
          F("barcode_height_px", "Barcode Height (px)", "Lower = flatter barcode", 8, 60, 1))
     card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
@@ -13344,7 +13420,7 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
   var pf=num('patient_box_font_size_px')*K,pp=num('patient_box_padding_px')*K;
   var inn=sh.querySelector('.in'),side=num('page_side_margin_mm')*mm;
   var sy=num('report_shift_y_mm')*mm,lhEl=document.getElementById('pv_lh');
-  inn.style.top=(76+sy)+'px';lhEl.style.top=(on('report_shift_letterhead')?sy:0)+'px';
+  inn.style.top=(76+sy)+'px';lhEl.style.top='0px';
   var bc=document.getElementById('pv_bc');bc.style.width=(num('barcode_width_px')*K)+'px';bc.style.height=(num('barcode_height_px')*K)+'px';
   inn.style.left=side+'px';inn.style.right=side+'px';
   var tb=document.getElementById('pv_tb');
@@ -14532,7 +14608,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _shift_mm = 0.0
     _shift_mm = max(-30.0, min(30.0, _shift_mm))
     _top_pad_mm = round(max(0.0, 38.0 + _shift_mm), 2)
-    _bg_pos = (f"center {_shift_mm}mm" if print_settings.get("report_shift_letterhead", 1) else "top center")
+    _bg_pos = "top center"  # letterhead never moves - only the report content shifts
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
 
