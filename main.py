@@ -1922,9 +1922,14 @@ def login_page(error: str = ""):
          font-family:'Segoe UI',system-ui,Roboto,sans-serif;
          background-image: linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png');
          background-size:cover; background-position:center; background-repeat:no-repeat; background-attachment:fixed; background-color:var(--bgc); }
-  .login-card { width:100%; max-width:420px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  .login-card { width:100%; max-width:440px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); animation:cardIn .45s ease-out both; }
+  @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
+  @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:22px 24px 18px; text-align:center; color:#fff; }
-  .login-logo { display:block; width:180px; height:180px; object-fit:contain; margin:0 auto 10px; background:#fff; border-radius:50%; padding:10px; }
+  /* Logo sits in a rounded white panel that sizes itself to the logo's own
+     shape (wide, tall or square) - nothing is cropped by a circle any more. */
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:14px 18px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:150px; object-fit:contain; }
   .card-top h2 { margin:0; font-size:19px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:26px 28px 28px; }
@@ -1945,14 +1950,15 @@ def login_page(error: str = ""):
   [data-theme="dark"] .btn-login { color:#07122e; background:linear-gradient(90deg,#38bdf8,#0ea5e9); }
   .btn-login:hover { filter:brightness(1.08); }
   .btn-login:disabled { opacity:.75; cursor:wait; }
+  .caps { display:none; align-items:center; gap:6px; margin-top:6px; font-size:12px; font-weight:700; color:#b45309; }
   .foot { text-align:center; margin-top:16px; font-size:11.5px; color:#94a3b8; }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .login-logo { width:140px; height:140px; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:110px; } }
 </style>
 </head>
 <body>
   <div class="login-card">
     <div class="card-top">
-      <img src="/logo.png" alt="Kolonna Laboratory Logo" class="login-logo">
+      <div class="logo-panel"><img src="/logo.png" alt="Kolonna Laboratory Logo" class="login-logo" onerror="this.parentNode.style.display='none'"></div>
       <h2>KOLONNA LABORATORY</h2>
       <p>Patient &amp; Laboratory Report Management System</p>
     </div>
@@ -1971,6 +1977,7 @@ def login_page(error: str = ""):
           <div class="input-wrap"><i class="fa-solid fa-lock ic"></i>
             <input type="password" id="p" name="password" required placeholder="Enter password" autocomplete="current-password">
             <button type="button" class="eye" id="eye" aria-label="Show or hide password"><i class="fa-regular fa-eye"></i></button></div>
+          <div class="caps" id="caps"><i class="fa-solid fa-triangle-exclamation"></i> Caps Lock is on</div>
         </div>
         <button type="submit" class="btn-login" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Login</button>
       </form>
@@ -1983,6 +1990,11 @@ def login_page(error: str = ""):
     var show = pw.type === 'password'; pw.type = show ? 'text' : 'password';
     eye.innerHTML = '<i class="fa-regular ' + (show ? 'fa-eye-slash' : 'fa-eye') + '"></i>';
   });
+  function capsCheck(e) {
+    try { document.getElementById('caps').style.display = (e.getModifierState && e.getModifierState('CapsLock')) ? 'flex' : 'none'; } catch (x) {}
+  }
+  pw.addEventListener('keydown', capsCheck); pw.addEventListener('keyup', capsCheck);
+  pw.addEventListener('blur', function () { document.getElementById('caps').style.display = 'none'; });
   document.getElementById('loginForm').addEventListener('submit', function () {
     var b = document.getElementById('loginBtn'); b.disabled = true;
     b.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing in...';
