@@ -6947,6 +6947,7 @@ def seed_standard_tests_and_parameters():
                     ("LDL Cholesterol", "mg/dL", "< 100", "numeric", "", True, "friedewald_ldl"),
                     ("VLDL Cholesterol", "mg/dL", "2 - 30", "numeric", "", True, "vldl"),
                     ("Total Cholesterol / HDL Ratio", "ratio", "", "numeric", "", True, "chol_hdl_ratio"),
+                    ("Triglycerides / HDL Ratio", "ratio", "< 2.0", "numeric", "", True, "tg_hdl_ratio"),
                 ],
             },
             {
@@ -7098,6 +7099,11 @@ def calculate_parameter_result(calculation_key, results, patient_age_years=None,
         if tc is None or hdl is None or tc < 0 or hdl <= 0:
             return None, "Waiting for valid Total Cholesterol and HDL"
         return round(tc / hdl, 2), "Total Cholesterol / HDL"
+
+    if calculation_key == "tg_hdl_ratio":
+        if tg is None or hdl is None or tg < 0 or hdl <= 0:
+            return None, "Waiting for valid Triglycerides and HDL"
+        return round(tg / hdl, 2), "Triglycerides / HDL"
 
     if calculation_key == "ckd_epi_2021":
         scr = _numeric_result(results, "Serum Creatinine", "Creatinine")
