@@ -605,7 +605,7 @@ def _root_image_response(filename: str):
         return HTMLResponse(f"<h3>{filename} not found on server.</h3>", status_code=404)
     # no-cache = browser must revalidate (cheap 304) so a replaced logo /
     # background / letterhead is never shown from an old cached copy.
-    return FileResponse(path, headers={"Cache-Control": "no-cache, must-revalidate"})
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=600"})
 
 
 @app.get("/letterhead.png")
@@ -1902,7 +1902,7 @@ def root():
 @app.get("/login", response_class=HTMLResponse)
 def login_page(error: str = ""):
     error_html = (
-        f'<div class="err"><i class="fa-solid fa-circle-exclamation"></i> {html.escape(error)}</div>'
+        f'<div class="err"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16v.01"/></svg> {html.escape(error)}</div>'
         if error else ""
     )
     page = """<!DOCTYPE html>
@@ -1911,7 +1911,6 @@ def login_page(error: str = ""):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>KOLONNA LABORATORY - Login</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <script>
   (function () { try { var t = localStorage.getItem('lab_theme'); if (t && t !== 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
 </script>
@@ -1920,11 +1919,13 @@ def login_page(error: str = ""):
   [data-theme="dark"] { --a1:#0d1840; --a2:#111c44; --accent:#38bdf8; --accent-dark:#0ea5e9; --soft:#1b2a5e; --ov1:rgba(8,14,40,.90); --ov2:rgba(5,9,28,.94); --bgc:#050a1c; }
   [data-theme="emerald"] { --a1:#064e3b; --a2:#065f46; --accent:#065f46; --accent-dark:#044e3a; --soft:#d3f3e2; --ov1:rgba(4,60,45,.86); --ov2:rgba(3,38,30,.92); --bgc:#032a20; }
   * { box-sizing: border-box; }
+  .sv { width:1em; height:1em; flex:none; vertical-align:-.125em; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   body { margin:0; min-height:100vh; display:flex; justify-content:center; align-items:center; padding:20px;
          font-family:'Segoe UI',system-ui,Roboto,sans-serif;
-         background-image: linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png');
+         background-image: linear-gradient(135deg, var(--a1) 0%, var(--bgc) 70%);
          background-size:cover; background-position:center; background-repeat:no-repeat; background-attachment:fixed; background-color:var(--bgc); }
-  .login-card { width:100%; max-width:480px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); animation:cardIn .45s ease-out both; }
+  .login-card { width:100%; max-width:480px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:22px 24px 18px; text-align:center; color:#fff; }
@@ -1938,11 +1939,11 @@ def login_page(error: str = ""):
   .card-body h3 { margin:0 0 4px; color:#12296b; font-size:18px; }
   [data-theme="emerald"] .card-body h3 { color:#064e3b; }
   .sub { margin:0 0 18px; color:#64748b; font-size:13px; }
-  .err { background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; font-size:13px; font-weight:600; margin-bottom:14px; }
+  .err { display:flex; align-items:center; gap:8px; background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; font-size:13px; font-weight:600; margin-bottom:14px; }
   .field { margin-bottom:14px; }
   .field label { display:block; font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; }
   .input-wrap { position:relative; display:flex; align-items:center; }
-  .input-wrap > i.ic { position:absolute; left:14px; color:#94a3b8; font-size:14px; }
+  .input-wrap > .ic { position:absolute; left:14px; color:#94a3b8; font-size:15px; pointer-events:none; }
   .input-wrap input { width:100%; height:46px; padding:0 44px 0 40px; border:1px solid #cbd5e1; border-radius:12px; font-size:14.5px; outline:none; background:#f8fafc; color:#0f172a; font-family:inherit; }
   .input-wrap input:focus { border-color:var(--accent); background:#fff; box-shadow:0 0 0 3px rgba(13,71,161,.14); }
   .eye { position:absolute; right:6px; width:36px; height:36px; border:0; background:transparent; color:#94a3b8; cursor:pointer; border-radius:8px; font-size:15px; }
@@ -1956,16 +1957,16 @@ def login_page(error: str = ""):
   .foot { text-align:center; margin-top:18px; }
   .tagline { display:inline-flex; align-items:center; gap:8px; padding:9px 18px; border-radius:99px; font-size:13.5px; font-weight:800; letter-spacing:.4px; color:#fff;
              background:linear-gradient(90deg,var(--a1),var(--a2)); box-shadow:0 5px 14px rgba(13,71,161,.3), inset 0 1px 0 rgba(255,255,255,.35); }
-  .tagline i { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
+  .tagline .sv { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
   @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
-  @media (prefers-reduced-motion:reduce) { .tagline i { animation:none; } }
+  @media (prefers-reduced-motion:reduce) { .tagline .sv { animation:none; } }
   @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:150px; } }
 </style>
 </head>
 <body>
   <div class="login-card">
     <div class="card-top">
-      <div class="logo-panel"><img src="/logo.png" alt="Kolonna Laboratory Logo" class="login-logo" onerror="this.parentNode.style.display='none'"></div>
+      <div class="logo-panel"><img src="/logo.png" alt="Kolonna Laboratory Logo" class="login-logo" width="400" height="150" fetchpriority="high" decoding="async" onerror="this.parentNode.style.display='none'"></div>
       <h2>KOLONNA LABORATORY</h2>
       <p>Patient &amp; Laboratory Report Management System</p>
     </div>
@@ -1976,26 +1977,27 @@ def login_page(error: str = ""):
       <form method="POST" action="/login" id="loginForm">
         <div class="field">
           <label for="u">Username</label>
-          <div class="input-wrap"><i class="fa-solid fa-user ic"></i>
+          <div class="input-wrap"><svg class="sv ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
             <input type="text" id="u" name="username" required placeholder="Enter username" autocomplete="username" autofocus></div>
         </div>
         <div class="field">
           <label for="p">Password</label>
-          <div class="input-wrap"><i class="fa-solid fa-lock ic"></i>
+          <div class="input-wrap"><svg class="sv ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <input type="password" id="p" name="password" required placeholder="Enter password" autocomplete="current-password">
-            <button type="button" class="eye" id="eye" aria-label="Show or hide password"><i class="fa-regular fa-eye"></i></button></div>
-          <div class="caps" id="caps"><i class="fa-solid fa-triangle-exclamation"></i> Caps Lock is on</div>
+            <button type="button" class="eye" id="eye" aria-label="Show or hide password"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+          <div class="caps" id="caps"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></svg> Caps Lock is on</div>
         </div>
-        <button type="submit" class="btn-login" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Login</button>
+        <button type="submit" class="btn-login" id="loginBtn"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5M15 12H3"/></svg> Login</button>
       </form>
-      <div class="foot"><span class="tagline"><i class="fa-solid fa-heart-pulse"></i> Better Care Through Accurate Results</span></div>
+      <div class="foot"><span class="tagline"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 5.6a5.5 5.5 0 0 0-7.8 0L12 6.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg> Better Care Through Accurate Results</span></div>
     </div>
   </div>
 <script>
+  var EYEON = '<svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', EYEOFF = '<svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.9 9.9 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.5 6.5A17 17 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4-.9"/></svg>';
   var eye = document.getElementById('eye'), pw = document.getElementById('p');
   eye.addEventListener('click', function () {
     var show = pw.type === 'password'; pw.type = show ? 'text' : 'password';
-    eye.innerHTML = '<i class="fa-regular ' + (show ? 'fa-eye-slash' : 'fa-eye') + '"></i>';
+    eye.innerHTML = show ? EYEOFF : EYEON;
   });
   function capsCheck(e) {
     try { document.getElementById('caps').style.display = (e.getModifierState && e.getModifierState('CapsLock')) ? 'flex' : 'none'; } catch (x) {}
@@ -2004,7 +2006,7 @@ def login_page(error: str = ""):
   pw.addEventListener('blur', function () { document.getElementById('caps').style.display = 'none'; });
   document.getElementById('loginForm').addEventListener('submit', function () {
     var b = document.getElementById('loginBtn'); b.disabled = true;
-    b.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing in...';
+    b.innerHTML = '<svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="animation:spin .8s linear infinite"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg> Signing in...';
   });
 </script>
 </body>
