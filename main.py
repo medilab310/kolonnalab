@@ -735,6 +735,7 @@ DEFAULT_PRINT_SETTINGS = {
     "barcode_width_px": 220,
     "barcode_height_px": 20,
     "printed_on_shift_y_mm": 0,
+    "show_mlt_signature_normal": 1,
 }
 
 
@@ -762,7 +763,7 @@ def get_print_settings() -> dict:
                    note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
                    note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
                    report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
-                   printed_on_shift_y_mm
+                   printed_on_shift_y_mm, show_mlt_signature_normal
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -2892,6 +2893,7 @@ def init_db():
         "ALTER TABLE system_print_settings ADD COLUMN barcode_width_px INTEGER DEFAULT 220",
         "ALTER TABLE system_print_settings ADD COLUMN barcode_height_px INTEGER DEFAULT 20",
         "ALTER TABLE system_print_settings ADD COLUMN printed_on_shift_y_mm REAL DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN show_mlt_signature_normal INTEGER DEFAULT 1",
     ):
         try:
             cursor.execute(_col_sql)
@@ -14340,7 +14342,8 @@ def _render_print_settings_page(s, success_banner):
          F("fia_margin_right_px", "Margin Right (px)", "Pulls the graph left from the edge", -50, 100, 1))
     card("fa-toggle-on", "Show / Hide", "What appears on the report",
          _ps_toggle(s, "show_printed_on", "Show &ldquo;Printed on&rdquo; date/time", "fa-clock") +
-         _ps_toggle(s, "show_mlt_signature", "Show MLT signature image", "fa-signature") +
+         _ps_toggle(s, "show_mlt_signature", "Signature on Letterhead print", "fa-signature") +
+         _ps_toggle(s, "show_mlt_signature_normal", "Signature on Normal print", "fa-signature") +
          _ps_toggle(s, "show_mlt_details", "Show MLT name, designation &amp; reg. no", "fa-id-badge") +
          _ps_toggle(s, "default_letterhead", "Digital letterhead by default", "fa-file-lines"))
 
@@ -14662,6 +14665,7 @@ async def print_settings_save(request: Request):
     barcode_width_px = int(_clamp(form_data.get("barcode_width_px"), 80, 400, D["barcode_width_px"]))
     barcode_height_px = int(_clamp(form_data.get("barcode_height_px"), 8, 60, D["barcode_height_px"]))
     printed_on_shift_y_mm = round(_clamp(form_data.get("printed_on_shift_y_mm"), -4, 40, D["printed_on_shift_y_mm"]), 1)
+    show_mlt_signature_normal = 1 if form_data.get("show_mlt_signature_normal") else 0
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -14678,7 +14682,7 @@ async def print_settings_save(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
             updated_at = ?
         WHERE id = 1
     """, (row_padding_px, base_font_size_px, header_font_size_px, line_height,
@@ -14692,7 +14696,7 @@ async def print_settings_save(request: Request):
           note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
           note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
           report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
-          printed_on_shift_y_mm,
+          printed_on_shift_y_mm, show_mlt_signature_normal,
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -14722,7 +14726,7 @@ def print_settings_reset(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
             updated_at = ?
         WHERE id = 1
     """, (d["row_padding_px"], d["base_font_size_px"], d["header_font_size_px"],
@@ -14736,7 +14740,7 @@ def print_settings_reset(request: Request):
           d["note_show"], d["note_margin_top_px"], d["note_margin_bottom_px"], d["note_margin_left_px"], d["note_margin_right_px"],
           d["note_padding_px"], d["note_line_height"], d["note_text_align"], d["note_bold"], d["note_border"], d["note_table_cell_padding_px"],
           d["report_shift_y_mm"], d["report_shift_letterhead"], d["barcode_width_px"], d["barcode_height_px"],
-          d["printed_on_shift_y_mm"],
+          d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"],
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -15311,7 +15315,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     # MLT signature / details are optional (Print Layout Settings).
     mlt_signature_html = ""
     mlt_signature_abs_html = ""
-    if print_settings.get("show_mlt_signature"):
+    if (print_settings.get("show_mlt_signature") if letterhead != 0
+            else print_settings.get("show_mlt_signature_normal", 1)):
         # Embed the file itself (no network fetch) so it shows in browser,
         # print, PDF, WhatsApp public link and JPG/PDF downloads, with or
         # without the letterhead. Falls back to the URL if the file is not
