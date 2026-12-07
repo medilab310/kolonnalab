@@ -7853,43 +7853,53 @@ def manage_tests(request: Request, dept: str = ""):
         <title>Manage Test Categories</title>
         <style>
             body {{ font-family: 'Inter','Segoe UI',system-ui,sans-serif; background: #f4f7fb; padding: 24px; }}
-            .container {{ max-width: 1100px; margin: auto; background: #fff; padding: 24px 26px; border-radius: 14px; border: 1px solid #d8e0ec; box-shadow: 0 6px 22px rgba(13,71,161,.08); }}
-            h2 {{ color: #0d47a1; margin: 0 0 14px; font-size: 20px; font-weight: 700; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0d47a1; text-decoration: none; font-weight: 600; font-size: 13px; }}
+            .container {{ max-width: none; margin: 0; background: #fff; padding: 20px 22px; border-radius: 12px; border: 1px solid #e3eaf6; box-shadow: 0 2px 10px rgba(13,71,161,.06); }}
+            h2 {{ color: #0d47a1; margin: 0 0 12px; font-size: 18px; font-weight: 700; }}
+            .back-link {{ display: inline-block; margin-bottom: 12px; color: #0d47a1; text-decoration: none; font-weight: 600; font-size: 13px; }}
 
-            /* Test category cards (theme matched, compact) */
-            .tc {{ background:#fff; border:1px solid #d8e0ec; border-radius:12px; padding:12px 16px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; transition: box-shadow .15s, border-color .15s; }}
-            .tc:hover {{ border-color:#9db8e8; box-shadow:0 4px 14px rgba(13,71,161,.10); }}
-            .tc-main {{ min-width:0; flex:1 1 360px; }}
-            .tc-title {{ margin:0 0 5px; font-size:14.5px; font-weight:600; color:#0d47a1; display:flex; align-items:center; gap:8px; }}
-            .tc-code {{ background:#e8f0fe; color:#0d47a1; border:1px solid #c7d9f8; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:700; letter-spacing:.3px; }}
-            .tc-meta {{ display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; color:#5a6b82; font-weight:500; }}
-            .tc-meta i {{ color:#0d47a1; opacity:.65; margin-right:5px; font-size:11px; }}
-            .tc-actions {{ display:flex; gap:6px; flex-wrap:wrap; }}
-            .tc-btn {{ display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:8px; font-size:12px; font-weight:600; text-decoration:none; border:1px solid transparent; cursor:pointer; font-family:inherit; line-height:1.2; }}
-            .tc-edit {{ background:#fff7e6; color:#b45309; border-color:#fcd9a0; }}
-            .tc-edit:hover {{ background:#ffedcc; }}
-            .tc-params {{ background:#0d47a1; color:#fff; }}
-            .tc-params:hover {{ background:#08306b; }}
-            .tc-del {{ background:#fff; color:#b91c1c; border-color:#f3b4b4; }}
-            .tc-del:hover {{ background:#fee2e2; }}
-            .dept-chip {{ padding:5px 13px; background:#eef2f8; color:#334155; border-radius:20px; text-decoration:none; font-size:12px; font-weight:600; border:1px solid #d8e0ec; }}
-            .dept-chip:hover {{ background:#e1e9f6; }}
-            .dept-chip.active {{ background:#0d47a1; color:#fff; border-color:#0d47a1; }}
-            .top-actions {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }}
-            .template-btn {{ background: #27ae60; color: white; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 13px; }}
-            .add-test-box {{ background: #f1f6fd; border: 1px solid #d8e6fa; padding: 18px; border-radius: 12px; margin-bottom: 25px; display: flex; flex-direction: column; gap: 10px; }}
-            .search-bar {{ margin-bottom: 20px; }}
-            .search-bar input {{ width: 100%; padding: 10px 14px; border: 1px solid #d8e0ec; border-radius: 10px; font-size: 13.5px; box-sizing: border-box; background:#f8fafc; }}
+            /* Test category rows */
+            .tc {{ background: #fff; border: 1px solid #e3eaf6; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; transition: background .12s, border-color .12s; }}
+            .tc:hover {{ border-color: #9db8e8; background: #f8fbff; }}
+            .tc-main {{ min-width: 0; flex: 1 1 360px; }}
+            .tc-title {{ margin: 0 0 4px; font-size: 14px; font-weight: 700; color: #0d47a1; display: flex; align-items: center; gap: 8px; }}
+            .tc-code {{ background: #e8f0fe; color: #0d47a1; border: 1px solid #c7d9f8; padding: 1px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; letter-spacing: .3px; }}
+            .tc-meta {{ display: flex; flex-wrap: wrap; gap: 3px 16px; font-size: 12px; color: #5a6b82; font-weight: 500; }}
+            .tc-meta i {{ color: #0d47a1; opacity: .65; margin-right: 5px; font-size: 11px; }}
+            .tc-actions {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+            .tc-btn {{ display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 700; text-decoration: none; border: 1px solid transparent; cursor: pointer; font-family: inherit; }}
+            .tc-edit {{ background: #fff7e6; color: #b45309; border-color: #fcd9a0; }}
+            .tc-edit:hover {{ background: #ffedcc; }}
+            .tc-params {{ background: #0d47a1; color: #fff; }}
+            .tc-params:hover {{ background: #08306b; }}
+            .tc-del {{ background: #fff; color: #b91c1c; border-color: #f3b4b4; }}
+            .tc-del:hover {{ background: #fee2e2; }}
+            .dept-chip {{ padding: 5px 12px; background: #eef2f8; color: #334155; border-radius: 6px; text-decoration: none; font-size: 12px; font-weight: 600; border: 1px solid #d8e0ec; }}
+            .dept-chip:hover {{ background: #e1e9f6; }}
+            .dept-chip.active {{ background: #0d47a1; color: #fff; border-color: #0d47a1; }}
+            .top-actions {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 10px; }}
+            .template-btn {{ background: #27ae60; color: #fff; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 700; font-size: 13px; }}
+            .dept-filters {{ display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }}
+            .search-bar {{ margin-bottom: 14px; }}
+            .search-bar input {{ width: 100%; height: 38px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13.5px; box-sizing: border-box; background: #fff; }}
+
+            /* Create form */
+            .add-test-box {{ background: #f5f8fd; border: 1px solid #e3eaf6; padding: 16px; border-radius: 10px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 10px; }}
+            .add-test-box h3 {{ font-size: 15px !important; margin: 0 0 2px !important; }}
             .row-inputs {{ display: flex; gap: 10px; flex-wrap: wrap; }}
-            .row-inputs input, .row-inputs select {{ flex: 1; min-width: 150px; padding: 10px; border: 1px solid #ccc; border-radius: 6px; }}
-            textarea {{ width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; resize: vertical; min-height: 80px; font-family: Arial, sans-serif; }}
-            .dept-filters {{ display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }}
-            
-            /* Editor Toolbar Styles */
-            .editor-toolbar {{ display: flex; gap: 5px; background: #dfe6e9; padding: 6px; border-radius: 6px 6px 0 0; border: 1px solid #ccc; border-bottom: none; flex-wrap: wrap; }}
-            .editor-toolbar button {{ background: #fff; border: 1px solid #b2bec3; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; color: #2d3436; }}
-            .editor-toolbar button:hover {{ background: #0f4c81; color: white; border-color: #0f4c81; }}
+            .container .row-inputs input, .container .row-inputs select {{ flex: 1; min-width: 130px; height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 13.5px; font-family: inherit; }}
+            .container .add-test-box input:focus, .container .add-test-box select:focus, .container .add-test-box textarea:focus, .search-bar input:focus {{ border-color: #0d47a1; outline: none; box-shadow: 0 0 0 2px rgba(13,71,161,.15); }}
+            .container textarea {{ width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 0 0 6px 6px; box-sizing: border-box; resize: vertical; min-height: 72px; font-family: inherit; font-size: 13.5px; background: #fff; }}
+            .add-test-box > button[type=submit] {{ height: 38px; padding: 0 20px !important; align-self: flex-start; border-radius: 6px !important; font-size: 13px !important; }}
+            .notes-head {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }}
+            .notes-head label {{ margin: 0 !important; font-size: 12.5px !important; }}
+            .tx-link {{ display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0d47a1; background: #eaf2ff; border: 1px solid #bfdbfe; text-decoration: none; white-space: nowrap; }}
+            .tx-link:hover {{ background: #dbeafe; }}
+
+            /* Notes toolbar */
+            .editor-toolbar {{ display: flex; gap: 5px; background: #eef3fb; padding: 6px; border-radius: 6px 6px 0 0; border: 1px solid #cbd5e1; border-bottom: none; flex-wrap: wrap; }}
+            .editor-toolbar button {{ background: #fff; border: 1px solid #b9c6da; height: 28px; padding: 0 10px; border-radius: 5px; cursor: pointer; font-weight: 700; font-size: 12px; color: #1e293b; }}
+            .editor-toolbar button:hover {{ background: #0d47a1; color: #fff; border-color: #0d47a1; }}
+            @media (max-width: 640px) {{ body {{ padding: 8px; }} .container {{ padding: 14px; }} }}
         </style>
         <script>
             function searchTests() {{
@@ -7970,7 +7980,7 @@ def manage_tests(request: Request, dept: str = ""):
 
                 <!-- Notes / Description Section with Formatting Toolbar -->
                 <div>
-                    <label style="font-weight:bold; font-size:13px; color:#0f4c81; display:block; margin-bottom:5px;">Test Notes / Description (Will print at the bottom of the report):</label>
+                    <div class="notes-head"><label style="font-weight:bold; font-size:13px; color:#0f4c81;">Test Notes / Description (Will print at the bottom of the report):</label><a href="https://text-html.com/" target="_blank" rel="noopener noreferrer" class="tx-link" title="Open the text-to-HTML converter in a new tab"><i class="fa-solid fa-up-right-from-square"></i> Text to HTML converter</a></div>
                     <div class="editor-toolbar">
                         <button type="button" onclick="insertTag('<b>', '</b>')"><b>B</b></button>
                         <button type="button" onclick="insertTag('<i>', '</i>')"><i>I</i></button>
@@ -9040,16 +9050,23 @@ def edit_test_category_page(test_id: int):
     <head>
         <title>Edit Test Category</title>
         <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 40px; }}
-            .container {{ max-width: 700px; margin: auto; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }}
-            h2 {{ color: #0f4c81; margin-top: 0; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; }}
-            .form-group {{ margin-bottom: 15px; }}
-            label {{ display: block; margin-bottom: 5px; color: #555; font-weight: bold; }}
-            input, textarea, select {{ width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }}
-            textarea {{ min-height: 100px; resize: vertical; }}
-            .row {{ display: flex; gap: 10px; margin-bottom: 15px; }}
-            .row > div {{ flex: 1; }}
+            body {{ font-family: 'Inter','Segoe UI',system-ui,sans-serif; background: #f4f7fb; padding: 24px; }}
+            .container {{ max-width: 860px; margin: 0 auto; background: #fff; padding: 22px; border-radius: 12px; border: 1px solid #e3eaf6; box-shadow: 0 2px 10px rgba(13,71,161,.06); }}
+            h2 {{ color: #0d47a1; margin: 0 0 14px; font-size: 18px; font-weight: 700; }}
+            .back-link {{ display: inline-block; margin-bottom: 12px; color: #0d47a1; text-decoration: none; font-weight: 600; font-size: 13px; }}
+            .form-group {{ margin-bottom: 12px; }}
+            .container label {{ display: block; margin-bottom: 4px; color: #475569; font-weight: 700; font-size: 12px; }}
+            .container input, .container textarea, .container select {{ width: 100%; height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; font-size: 13.5px; font-family: inherit; background: #fff; }}
+            .container input[type=checkbox] {{ width: auto; height: auto; }}
+            .container textarea {{ height: auto; padding: 8px 10px; min-height: 90px; resize: vertical; }}
+            .container input:focus, .container textarea:focus, .container select:focus {{ border-color: #0d47a1; outline: none; box-shadow: 0 0 0 2px rgba(13,71,161,.15); }}
+            .row {{ display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }}
+            .row > div {{ flex: 1; min-width: 140px; }}
+            .container button[type=submit] {{ height: 38px; padding: 0 20px !important; border-radius: 6px !important; font-size: 13px !important; }}
+            .notes-head {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }}
+            .notes-head label {{ margin: 0 !important; }}
+            .tx-link {{ display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0d47a1; background: #eaf2ff; border: 1px solid #bfdbfe; text-decoration: none; white-space: nowrap; }}
+            .tx-link:hover {{ background: #dbeafe; }}
         </style>
     </head>
     <body>
@@ -9083,7 +9100,7 @@ def edit_test_category_page(test_id: int):
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>Notes / Details (Appears below print results):</label>
+                    <div class="notes-head"><label>Notes / Details (Appears below print results):</label><a href="https://text-html.com/" target="_blank" rel="noopener noreferrer" class="tx-link" title="Open the text-to-HTML converter in a new tab"><i class="fa-solid fa-up-right-from-square"></i> Text to HTML converter</a></div>
                     <textarea name="notes">{notes_value}</textarea>
                 </div>
                 <div class="form-group" style="padding:10px 12px;border:1px solid #dbeafe;background:#f8fbff;border-radius:7px;">
