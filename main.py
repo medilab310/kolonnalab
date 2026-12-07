@@ -14445,7 +14445,7 @@ def _render_print_settings_page(s, success_banner):
          F("header_font_size_px", "Header Font Size (px)", "Investigation / Result / Unit headings", 7, 16, 1))
     card("fa-up-down", "Report Position &amp; Barcode", "Move the whole report up/down, barcode size",
          F("report_shift_y_mm", "Move Report Up / Down (mm)", "+ moves down, - moves up (report content only - letterhead stays fixed)", -30, 30, 0.5) +
-         F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 400, 5) +
+         F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 600, 5) +
          F("barcode_height_px", "Barcode Height (px)", "Lower = flatter barcode", 8, 60, 1) +
          F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-left of the page)", -4, 40, 0.5))
     card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
@@ -14805,7 +14805,7 @@ async def print_settings_save(request: Request):
     note_table_cell_padding_px = int(_clamp(form_data.get("note_table_cell_padding_px"), 0, 10, D["note_table_cell_padding_px"]))
     report_shift_y_mm = round(_clamp(form_data.get("report_shift_y_mm"), -30, 30, D["report_shift_y_mm"]), 1)
     report_shift_letterhead = 1 if form_data.get("report_shift_letterhead") else 0
-    barcode_width_px = int(_clamp(form_data.get("barcode_width_px"), 80, 400, D["barcode_width_px"]))
+    barcode_width_px = int(_clamp(form_data.get("barcode_width_px"), 80, 600, D["barcode_width_px"]))
     barcode_height_px = int(_clamp(form_data.get("barcode_height_px"), 8, 60, D["barcode_height_px"]))
     printed_on_shift_y_mm = round(_clamp(form_data.get("printed_on_shift_y_mm"), -4, 40, D["printed_on_shift_y_mm"]), 1)
     show_mlt_signature_normal = 1 if form_data.get("show_mlt_signature_normal") else 0
@@ -15348,10 +15348,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     _bc_age = _bc_clean(str(gender_age or "").split("/")[-1]).replace(" ", "")
     _bc_dt = _bc_clean(received_on)
     try:
-        _bc_dt = datetime.strptime(_bc_dt, "%d/%m/%Y %I:%M %p").strftime("%d/%m/%Y %H:%M")
+        _bc_dt = datetime.strptime(_bc_dt, "%d/%m/%Y %I:%M %p").strftime("%d/%m/%y %H:%M")
     except Exception:
         pass
-    barcode_payload = "|".join(x for x in (_bc_clean(ref_no), _bc_clean(patient_name)[:26], _bc_age, _bc_dt) if x and x != "N/A")
+    barcode_payload = "|".join(x for x in (_bc_clean(ref_no), _bc_clean(patient_name)[:18], _bc_age, _bc_dt) if x and x != "N/A")
 
     department = "GENERAL"
     specimen = "N/A"
@@ -15926,8 +15926,6 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _side_mm = 15.0
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
-    # A longer payload needs a wider barcode to stay readable (>= ~0.8 px per module).
-    _bc_w = max(_bc_w, min(620, int((11 * (len(barcode_payload) + 2) + 33) * 0.8)))
 
     if show_letterhead_bg:
         screen_bg_css = (
