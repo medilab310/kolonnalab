@@ -13277,7 +13277,10 @@ _SIG_DATA_URI_CACHE = {}
 
 
 def _signature_src(fallback_url: str) -> str:
-    """signature.png as a data: URI (cached by file mtime), else fallback_url."""
+    """signature.png as a data: URI (cached by file mtime), else fallback_url.
+    The empty margins around the ink are trimmed and a plain white background
+    is made transparent, so the signature size / position settings act on the
+    signature itself and not on a big empty canvas."""
     try:
         fpath = os.path.join(BASE_DIR, "signature.png")
         if not os.path.isfile(fpath):
@@ -13286,8 +13289,31 @@ def _signature_src(fallback_url: str) -> str:
         hit = _SIG_DATA_URI_CACHE.get("v")
         if hit and hit[0] == mt:
             return hit[1]
-        with open(fpath, "rb") as fh:
-            uri = "data:image/png;base64," + base64.b64encode(fh.read()).decode("ascii")
+        raw = None
+        try:
+            import io
+            from PIL import Image, ImageChops
+            im = Image.open(fpath).convert("RGBA")
+            r, g, b_, al = im.split()
+            mn = ImageChops.darker(ImageChops.darker(r, g), b_)
+            soft = mn.point(lambda v: 255 if v < 200 else (max(0, (235 - v) * 255 // 35) if v < 235 else 0))
+            al = ImageChops.multiply(al, soft)
+            im.putalpha(al)
+            box = al.point(lambda v: 255 if v > 24 else 0).getbbox()
+            if box:
+                pad = 4
+                box = (max(0, box[0] - pad), max(0, box[1] - pad),
+                       min(im.width, box[2] + pad), min(im.height, box[3] + pad))
+                im = im.crop(box)
+                buf = io.BytesIO()
+                im.save(buf, format="PNG")
+                raw = buf.getvalue()
+        except Exception:
+            raw = None
+        if raw is None:
+            with open(fpath, "rb") as fh:
+                raw = fh.read()
+        uri = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
         _SIG_DATA_URI_CACHE["v"] = (mt, uri)
         return uri
     except Exception:
