@@ -13273,6 +13273,27 @@ def _local_qr_data_uri(text: str):
         return None
 
 
+_SIG_DATA_URI_CACHE = {}
+
+
+def _signature_src(fallback_url: str) -> str:
+    """signature.png as a data: URI (cached by file mtime), else fallback_url."""
+    try:
+        fpath = os.path.join(BASE_DIR, "signature.png")
+        if not os.path.isfile(fpath):
+            return fallback_url
+        mt = os.path.getmtime(fpath)
+        hit = _SIG_DATA_URI_CACHE.get("v")
+        if hit and hit[0] == mt:
+            return hit[1]
+        with open(fpath, "rb") as fh:
+            uri = "data:image/png;base64," + base64.b64encode(fh.read()).decode("ascii")
+        _SIG_DATA_URI_CACHE["v"] = (mt, uri)
+        return uri
+    except Exception:
+        return fallback_url
+
+
 def _inline_own_report_images(html_text: str, base_url: str) -> str:
     """For PDF output only: embed this app's own letterhead/signature images as
     data: URIs instead of letting WeasyPrint download them from our own public
@@ -15264,6 +15285,11 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     # MLT signature / details are optional (Print Layout Settings).
     mlt_signature_html = ""
     if print_settings.get("show_mlt_signature"):
+        # Embed the file itself (no network fetch) so it shows in browser,
+        # print, PDF, WhatsApp public link and JPG/PDF downloads, with or
+        # without the letterhead. Falls back to the URL if the file is not
+        # readable.
+        signature_img_url = _signature_src(signature_img_url)
         mlt_signature_html = (
             f'<img src="{signature_img_url}" alt="MLT Signature" class="sig-img-new" '
             f'style="{sig_img_inline_style}" onerror="this.style.display=\'none\';">'
