@@ -14328,11 +14328,11 @@ def _render_print_settings_page(s, success_banner):
          _ps_text(s, "mlt_designation", "MLT Designation", 80) +
          _ps_text(s, "mlt_reg_no", "Registration No (e.g. SLMC No 1234)", 60))
     card("fa-signature", "Signature Fine-Tune", "Position and size of the signature image",
-         F("sig_margin_top_px", "Margin Top (px)", "+ down, - up", -50, 50, 1) +
+         F("sig_margin_top_px", "Margin Top (px)", "+ down, - up", -200, 200, 1) +
          F("sig_margin_bottom_px", "Margin Bottom (px)", "Negative pulls the name closer", -50, 50, 1) +
-         F("sig_margin_left_px", "Margin Left (px)", "+ right, - left", -50, 50, 1) +
+         F("sig_margin_left_px", "Margin Left (px)", "+ right, - left", -200, 200, 1) +
          F("sig_margin_right_px", "Margin Right (px)", "Extra space on the right", -50, 50, 1) +
-         F("sig_img_height_px", "Image Height (px)", "Width follows automatically", 20, 200, 1))
+         F("sig_img_height_px", "Image Height (px)", "Width follows automatically", 20, 500, 1))
     card("fa-chart-simple", "FIA Graph Position", "HbA1c / FIA gauge box nudges",
          F("fia_margin_top_px", "Margin Top (px)", "+ down, - up", -50, 100, 1) +
          F("fia_margin_bottom_px", "Margin Bottom (px)", "Space below the graph", -50, 100, 1) +
@@ -14633,11 +14633,11 @@ async def print_settings_save(request: Request):
     fia_margin_left_px = int(_clamp(form_data.get("fia_margin_left_px"), -100, 100, DEFAULT_PRINT_SETTINGS["fia_margin_left_px"]))
     fia_margin_right_px = int(_clamp(form_data.get("fia_margin_right_px"), -50, 100, DEFAULT_PRINT_SETTINGS["fia_margin_right_px"]))
     category_note_font_size = int(_clamp(form_data.get("category_note_font_size"), 6, 20, DEFAULT_PRINT_SETTINGS["category_note_font_size"]))
-    sig_margin_top_px = int(_clamp(form_data.get("sig_margin_top_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_top_px"]))
+    sig_margin_top_px = int(_clamp(form_data.get("sig_margin_top_px"), -200, 200, DEFAULT_PRINT_SETTINGS["sig_margin_top_px"]))
     sig_margin_bottom_px = int(_clamp(form_data.get("sig_margin_bottom_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_bottom_px"]))
-    sig_margin_left_px = int(_clamp(form_data.get("sig_margin_left_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_left_px"]))
+    sig_margin_left_px = int(_clamp(form_data.get("sig_margin_left_px"), -200, 200, DEFAULT_PRINT_SETTINGS["sig_margin_left_px"]))
     sig_margin_right_px = int(_clamp(form_data.get("sig_margin_right_px"), -50, 50, DEFAULT_PRINT_SETTINGS["sig_margin_right_px"]))
-    sig_img_height_px = int(_clamp(form_data.get("sig_img_height_px"), 20, 200, DEFAULT_PRINT_SETTINGS["sig_img_height_px"]))
+    sig_img_height_px = int(_clamp(form_data.get("sig_img_height_px"), 20, 500, DEFAULT_PRINT_SETTINGS["sig_img_height_px"]))
     show_mlt_signature = 1 if form_data.get("show_mlt_signature") else 0
     show_mlt_details = 1 if form_data.get("show_mlt_details") else 0
     mlt_name = str(form_data.get("mlt_name") or "").strip()[:80]
@@ -15325,7 +15325,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 f'<img src="{signature_img_url}" alt="MLT Signature" class="sig-abs" '
                 f'style="position:absolute; right:{_sig_right_mm}mm; bottom:{_sig_bottom_mm}mm; '
                 f'height:{int(print_settings.get("sig_img_height_px", 60) or 60)}px; width:auto; '
-                f'max-width:55mm; object-fit:contain; z-index:5;" '
+                f'max-width:120mm; object-fit:contain; z-index:5;" '
                 f'onerror="this.style.display=\'none\';">'
             )
         else:
