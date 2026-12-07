@@ -1406,11 +1406,11 @@ _SHELL_EXTRA_CSS = """
 .ms-brand{flex:0 1 auto;}
 html body.ms{overflow-x:hidden;}
 .ms-layout,.ms-main{min-width:0;}
-.ms-page-titlebar{display:flex;align-items:center;gap:13px;min-height:56px;margin:0 6px 16px;padding:0 28px;border-radius:16px;background:linear-gradient(100deg,#17499f 0%,#10449b 58%,#17499f 100%);color:#fff;box-shadow:0 3px 7px rgba(15,55,130,.16);font-size:22px;font-weight:800;letter-spacing:.2px;}
-.ms-page-titlebar>i:first-child{font-size:23px;flex:0 0 auto;}
-.ms-titlebar-rule{height:3px;flex:1;min-width:24px;margin-left:18px;border-radius:4px;background:rgba(255,255,255,.22);}
+.ms-page-titlebar{display:flex;align-items:center;gap:10px;min-height:42px;margin:0 6px 14px;padding:0 20px;border-radius:10px;background:linear-gradient(100deg,#17499f 0%,#10449b 58%,#17499f 100%);color:#fff;box-shadow:0 2px 6px rgba(15,55,130,.14);font-size:15px;font-weight:700;letter-spacing:.4px;}
+.ms-page-titlebar>i:first-child{font-size:15px;flex:0 0 auto;}
+.ms-titlebar-rule{height:2px;flex:1;min-width:24px;margin-left:14px;border-radius:4px;background:rgba(255,255,255,.22);}
 .ms-crumb{margin:0 6px 16px !important;}
-@media(max-width:640px){.ms-page-titlebar{min-height:48px;margin:0 0 12px;padding:0 14px;border-radius:12px;font-size:15px;gap:9px}.ms-page-titlebar>i:first-child{font-size:18px}.ms-titlebar-rule{margin-left:4px}.ms-crumb{margin:0 0 12px !important}}
+@media(max-width:640px){.ms-page-titlebar{min-height:38px;margin:0 0 10px;padding:0 12px;border-radius:8px;font-size:13px;gap:8px}.ms-page-titlebar>i:first-child{font-size:14px}.ms-titlebar-rule{margin-left:4px}.ms-crumb{margin:0 0 12px !important}}
 .ms-mobile-only{display:none;}
 @media (max-width:1100px){.ms-brandtxt h1{font-size:19px;letter-spacing:.3px;}}
 @media (max-width:992px){
@@ -1485,6 +1485,24 @@ html body.ms .ms-page > .header{border-radius:12px;margin-bottom:16px;}
  .ms-page{background:#fff !important;padding:0 !important;border:0 !important;overflow:visible !important;}
 }
 """
+
+
+# Shared "standard" look applied to every page inside the shell: a slimmer
+# title bar plus light, low-specificity touches for plain (class-less)
+# tables and form controls. Pages that already style their own components
+# with classes or inline styles are left exactly as they are.
+_SHELL_SKIN_CSS = """
+.ms-page{--sk-head:var(--primary);}
+[data-theme="dark"] .ms-page{--sk-head:#0d47a1;}
+html body.ms .ms-page table:not([class]){width:100%;border-collapse:collapse;}
+html body.ms .ms-page table:not([class]) thead th,
+html body.ms .ms-page table:not([class]) tr:first-child > th{background:var(--sk-head);color:#fff;padding:10px 14px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;text-align:left;border:0;}
+html body.ms .ms-page table:not([class]) td{padding:10px 14px;border-bottom:1px solid #e5ecf6;}
+html body.ms .ms-page :is(input,select,textarea):not([class]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]):not([type=hidden]){border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;}
+html body.ms .ms-page :is(input,select,textarea):not([class]):focus{border-color:var(--primary);outline:none;box-shadow:0 0 0 2px rgba(25,118,210,.22);}
+html body.ms .ms-page button:not([class]){border-radius:6px;font-family:inherit;}
+"""
+
 
 _SHELL_CORE_JS = """
 (function () {
@@ -1806,7 +1824,7 @@ def wrap_page_in_shell(page_html: str, user: dict, path: str, query: str):
         '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
         + head_inner + fa_link + '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">'
-        + "<style>" + _SHELL_BASE_CSS + _SHELL_EXTRA_CSS + "</style>"
+        + "<style>" + _SHELL_BASE_CSS + _SHELL_EXTRA_CSS + _SHELL_SKIN_CSS + "</style>"
         + _SHELL_HEAD_SCRIPT
         + '</head><body class="ms ms-wrapped">'
         + _shell_header_html(user)
@@ -5640,11 +5658,6 @@ body { font-family: 'Inter','Segoe UI',Arial,sans-serif; background: #f4f7fb; pa
 .pd-empty td { text-align: center; padding: 28px 14px; color: var(--muted,#6b7a99); }
 .pd-pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 @media (max-width: 640px) { body { padding: 8px; } .pd { padding: 14px; } }
-/* Slimmer page title bar on this page only (shell default: 56px tall, 22px text). */
-html body.ms .ms-page-titlebar { min-height: 42px; gap: 10px; margin: 0 0 14px; padding: 0 20px; border-radius: 10px;
-                                 font-size: 15px; font-weight: 700; letter-spacing: .4px; box-shadow: 0 2px 6px rgba(15,55,130,.12); }
-html body.ms .ms-page-titlebar > i:first-child { font-size: 15px; }
-html body.ms .ms-titlebar-rule { height: 2px; margin-left: 14px; }
 """
 
 
