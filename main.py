@@ -217,6 +217,14 @@ def _install_new_connection():
     return _CACHED_TURSO_CONNECTION
 
 
+# SELECTs that failed with "no such column / no such table" can never work until
+# the schema changes. Several screens probe alternative column names (the first
+# guesses fail on purpose), and against a remote Turso DB every failed probe is
+# a wasted network round trip. Remember them and fail instantly instead.
+# Cleared whenever any ALTER / CREATE / DROP statement runs.
+_DEAD_SQL = {}
+
+
 class _TursoCursorWrapper:
     """
     Wraps a raw libsql cursor so fetchone()/fetchall()/fetchmany() return
@@ -242,11 +250,26 @@ class _TursoCursorWrapper:
         # instant. The lock is only held for this one call, never across
         # calls.
         global _TXN_DIRTY
+        if args and isinstance(args[0], str) and args[0] in _DEAD_SQL:
+            _d = _DEAD_SQL[args[0]]
+            try:
+                _dead_exc = _d[0](_d[1])
+            except Exception:
+                _dead_exc = None
+            if _dead_exc is not None:
+                raise _dead_exc
         with _CONNECTION_LOCK:
             try:
                 self._raw_cursor.execute(*args, **kwargs)
             except Exception as exc:
                 if _is_sql_level_error(exc):
+                    try:
+                        _m = str(exc).lower()
+                        if args and isinstance(args[0], str) and _is_plain_select(args) and (
+                                "no such column" in _m or "no such table" in _m):
+                            _DEAD_SQL[args[0]] = (type(exc), str(exc))
+                    except Exception:
+                        pass
                     # A normal SQL error (duplicate column, UNIQUE violation,
                     # missing table ...). The connection itself is fine, so
                     # keep it - dropping it forced a reconnect every time.
@@ -270,6 +293,11 @@ class _TursoCursorWrapper:
                         _reset_db_connection()
                         raise
                 raise
+            try:
+                if _DEAD_SQL and args and isinstance(args[0], str) and args[0].lstrip()[:5].upper() in ("ALTER", "CREAT", "DROP "):
+                    _DEAD_SQL.clear()
+            except Exception:
+                pass
             if _is_write_sql(args):
                 _TXN_DIRTY = True
             _touch_db_use()
@@ -2321,6 +2349,12 @@ def normalize_wa_phone(raw) -> str:
 
 
 def _public_base_url(request: Request) -> str:
+    # Optional: set PUBLIC_BASE_URL (e.g. https://reports.mylab.lk) in the host's
+    # environment so QR codes / WhatsApp links always use the lab's real public
+    # address, whatever address the staff happened to open the system from.
+    _fixed = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if _fixed.startswith(("http://", "https://")):
+        return _fixed
     base = str(request.base_url).rstrip("/")
     if request.headers.get("x-forwarded-proto", "").lower() == "https" and base.startswith("http://"):
         base = "https://" + base[len("http://"):]
@@ -2468,7 +2502,83 @@ def patient_age_to_days(patient_row) -> int:
     if years==0 and months==0 and days==0: years=get_int("age")
     return age_parts_to_days(years, months, days)
 
-def select_best_ref_range(cursor, param_id: int, patient_gender: str, age_days: int):
+def _in_chunks(ids, n=400):
+    ids = [int(i) for i in ids if i is not None]
+    for i in range(0, len(ids), n):
+        yield ids[i:i + n]
+
+
+def _prefetch_ref_ranges(cursor, param_ids):
+    """{param_id: [rows]} for many parameters in ONE query per chunk (instead of
+    one query per parameter). Returns None on any problem -> callers fall back
+    to the normal per-parameter queries."""
+    try:
+        out = {}
+        for ch in _in_chunks(param_ids):
+            cursor.execute(
+                "SELECT param_id, id, gender, age_from_days, age_to_days, low, high FROM param_ref_ranges "
+                "WHERE param_id IN (%s)" % ",".join("?" * len(ch)), tuple(ch))
+            for r in cursor.fetchall():
+                out.setdefault(r["param_id"], []).append(r)
+        return out
+    except Exception:
+        return None
+
+
+def _prefetch_param_results(cursor, patient_id, test_id):
+    """{parameter_id: row(result_value, is_bold)} for one patient+test in ONE query."""
+    try:
+        cursor.execute(
+            "SELECT parameter_id, result_value, COALESCE(is_bold, 0) AS is_bold FROM patient_parameter_results "
+            "WHERE patient_id = ? AND test_id = ?", (patient_id, test_id))
+        out = {}
+        for r in cursor.fetchall():
+            out.setdefault(r["parameter_id"], r)
+        return out
+    except Exception:
+        return None
+
+
+def _prefetch_tp_info(cursor, param_ids):
+    """{id: row(u, r, b)} unit / template range / default bold for many parameters."""
+    try:
+        out = {}
+        for ch in _in_chunks(param_ids):
+            cursor.execute(
+                "SELECT id, COALESCE(unit,'') AS u, COALESCE(ref_range,'') AS r, COALESCE(is_bold, 0) AS b "
+                "FROM test_parameters WHERE id IN (%s)" % ",".join("?" * len(ch)), tuple(ch))
+            for r in cursor.fetchall():
+                out[r["id"]] = r
+        return out
+    except Exception:
+        return None
+
+
+def select_best_ref_range(cursor, param_id: int, patient_gender: str, age_days: int, prefetched=None):
+    if prefetched is not None:
+        # Same filter as the SQL below, applied in Python on rows loaded once.
+        try:
+            gender = normalize_patient_gender(patient_gender); age_i = max(0, int(age_days or 0))
+            gl = gender.lower(); rows = []
+            for r in prefetched.get(param_id, []):
+                af = 0 if r["age_from_days"] is None else r["age_from_days"]
+                at = 73000 if r["age_to_days"] is None else r["age_to_days"]
+                if af <= age_i and at >= age_i:
+                    g_both = str(r["gender"] if r["gender"] is not None else "Both").strip().lower()
+                    g_own = str(r["gender"] if r["gender"] is not None else "").strip().lower()
+                    if g_both == "both" or g_own == gl:
+                        rows.append(r)
+            if not rows:
+                return None
+            def key(r):
+                rg = normalize_patient_gender(r["gender"]); exact = 0 if gender and rg == gender else 1
+                width = max(0, int(r["age_to_days"]) - int(r["age_from_days"]))
+                center = (int(r["age_from_days"]) + int(r["age_to_days"])) / 2
+                return (exact, width, abs(center - age_i), r["id"])
+            best = sorted(rows, key=key)[0]
+            return bounds_to_ref_text(best["low"], best["high"])
+        except Exception:
+            pass  # anything unexpected -> use the original per-parameter query below
     try:
         gender=normalize_patient_gender(patient_gender); age_days=max(0,int(age_days or 0))
         cursor.execute("""SELECT id, gender, age_from_days, age_to_days, low, high FROM param_ref_ranges
@@ -9823,6 +9933,8 @@ def test_entry_page(patient_id: int, test_id: int):
             <span>Reference Range</span>
         </div>
         """
+        _pf_rr = _prefetch_ref_ranges(cursor, [_pp["id"] for _pp in params])
+        _pf_pr = _prefetch_param_results(cursor, patient_id, test_id)
         for p in params:
             p_id_param = p["id"]
             p_name_val = p["p_name"]
@@ -9836,7 +9948,7 @@ def test_entry_page(patient_id: int, test_id: int):
             # Patient-specific reference range wins over the parameter default.
             selected_ref = None
             try:
-                selected_ref = select_best_ref_range(cursor, p_id_param, patient_gender, patient_age_days)
+                selected_ref = select_best_ref_range(cursor, p_id_param, patient_gender, patient_age_days, prefetched=_pf_rr)
             except Exception:
                 selected_ref = None
             if not selected_ref:
@@ -9845,12 +9957,15 @@ def test_entry_page(patient_id: int, test_id: int):
             p_val = ""
             p_is_bold = 0
             try:
-                cursor.execute(
-                    "SELECT result_value, COALESCE(is_bold, 0) AS is_bold FROM patient_parameter_results "
-                    "WHERE patient_id = ? AND test_id = ? AND parameter_id = ?",
-                    (patient_id, test_id, p_id_param)
-                )
-                exist_res = cursor.fetchone()
+                if _pf_pr is not None:
+                    exist_res = _pf_pr.get(p_id_param)
+                else:
+                    cursor.execute(
+                        "SELECT result_value, COALESCE(is_bold, 0) AS is_bold FROM patient_parameter_results "
+                        "WHERE patient_id = ? AND test_id = ? AND parameter_id = ?",
+                        (patient_id, test_id, p_id_param)
+                    )
+                    exist_res = cursor.fetchone()
                 if exist_res and exist_res["result_value"] is not None:
                     p_val = str(exist_res["result_value"])
                 if exist_res:
@@ -10550,6 +10665,11 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                 # the operator had to save first to see any of it.
                 param_values = []
                 has_saved_param_value = False
+                # One batched query each (instead of 4-5 queries per parameter).
+                _pf_ids = [_pi["id"] for _pi in params]
+                _pf_tp = _prefetch_tp_info(cursor, _pf_ids)
+                _pf_rr = _prefetch_ref_ranges(cursor, _pf_ids)
+                _pf_pr = _prefetch_param_results(cursor, patient_id, t_id)
                 for p_item in params:
                     p_id_param = p_item["id"]
                     p_name_val = p_item["p_name"]
@@ -10567,8 +10687,11 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     unit_val = ""
                     tmpl_ref = ""
                     try:
-                        cursor.execute("SELECT COALESCE(unit,'') AS u, COALESCE(ref_range,'') AS r FROM test_parameters WHERE id = ?", (p_id_param,))
-                        ur_row = cursor.fetchone()
+                        if _pf_tp is not None and p_id_param in _pf_tp:
+                            ur_row = _pf_tp[p_id_param]
+                        else:
+                            cursor.execute("SELECT COALESCE(unit,'') AS u, COALESCE(ref_range,'') AS r FROM test_parameters WHERE id = ?", (p_id_param,))
+                            ur_row = cursor.fetchone()
                         if ur_row:
                             unit_val = ur_row["u"] or ""
                             tmpl_ref = ur_row["r"] or ""
@@ -10578,7 +10701,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     # Gender/age-aware range wins over the template default.
                     selected_ref = ""
                     try:
-                        selected_ref = select_best_ref_range(cursor, int(p_id_param), p_gender, p_age_days_val) or ""
+                        selected_ref = select_best_ref_range(cursor, int(p_id_param), p_gender, p_age_days_val, prefetched=_pf_rr) or ""
                     except Exception:
                         selected_ref = ""
                     if not selected_ref:
@@ -10587,8 +10710,11 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     p_val = ""
                     p_bold = 0
                     try:
-                        cursor.execute("SELECT result_value, COALESCE(is_bold, 0) AS is_bold FROM patient_parameter_results WHERE patient_id = ? AND test_id = ? AND parameter_id = ?", (patient_id, t_id, p_id_param))
-                        exist_res = cursor.fetchone()
+                        if _pf_pr is not None:
+                            exist_res = _pf_pr.get(p_id_param)
+                        else:
+                            cursor.execute("SELECT result_value, COALESCE(is_bold, 0) AS is_bold FROM patient_parameter_results WHERE patient_id = ? AND test_id = ? AND parameter_id = ?", (patient_id, t_id, p_id_param))
+                            exist_res = cursor.fetchone()
                         if exist_res:
                             p_val = exist_res["result_value"]
                             p_bold = int(exist_res["is_bold"] or 0)
@@ -10598,8 +10724,11 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     # default bold setting from the test template.
                     if not p_val or not str(p_val).strip():
                         try:
-                            cursor.execute("SELECT COALESCE(is_bold, 0) AS b FROM test_parameters WHERE id = ?", (p_id_param,))
-                            b_row = cursor.fetchone()
+                            if _pf_tp is not None and p_id_param in _pf_tp:
+                                b_row = _pf_tp[p_id_param]
+                            else:
+                                cursor.execute("SELECT COALESCE(is_bold, 0) AS b FROM test_parameters WHERE id = ?", (p_id_param,))
+                                b_row = cursor.fetchone()
                             if b_row:
                                 p_bold = int(b_row["b"] or 0)
                         except Exception:
@@ -13986,7 +14115,7 @@ def share_reports_page(request: Request, q: str = ""):
     recent = cursor.fetchall()
     conn.close()
 
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _public_base_url(request)
     recent_rows_html = ""
     for token, p_id, t_id, created_at, p_name, t_name in recent:
         share_url = f"{base_url}/shared-report/{token}"
@@ -15197,6 +15326,11 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
 
     recv_parsed = format_report_datetime(recv_raw_value) if recv_raw_value else None
     received_on = recv_parsed if recv_parsed else "N/A"
+    barcode_info_html = (
+        '<div class="barcode-info">'
+        + html.escape(" | ".join(x for x in (str(patient_name or "").strip(), str(gender_age or "").strip(), str(received_on or "").strip()) if x))
+        + '</div>'
+    )
 
     department = "GENERAL"
     specimen = "N/A"
@@ -15475,6 +15609,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         except Exception:
             pass
 
+    _pf_rr = _prefetch_ref_ranges(cursor, [dict(_pp).get("id") for _pp in params]) if params else None
+    _pf_pr = _prefetch_param_results(cursor, patient_id, test_id) if params else None
     if params:
         for p in params:
             d=dict(p); p_id=d.get("id")
@@ -15507,13 +15643,16 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             p_name=raw_name_str or "Parameter"
             unit=str(d.get(unit_col,"") or "").strip() if unit_col else ""
             default_ref=str(d.get(range_col,"") or "").strip() if range_col else ""
-            matched=select_best_ref_range(cursor,int(p_id),patient_gender,patient_age_days) if p_id is not None else None
+            matched=select_best_ref_range(cursor,int(p_id),patient_gender,patient_age_days,prefetched=_pf_rr) if p_id is not None else None
             ref_range=matched or default_ref
             res="-"
             result_is_bold = False
             try:
-                cursor.execute("SELECT result_value, COALESCE(is_bold,0) AS is_bold FROM patient_parameter_results WHERE patient_id=? AND test_id=? AND parameter_id=? LIMIT 1",(patient_id,test_id,p_id))
-                rr=cursor.fetchone()
+                if _pf_pr is not None:
+                    rr=_pf_pr.get(p_id)
+                else:
+                    cursor.execute("SELECT result_value, COALESCE(is_bold,0) AS is_bold FROM patient_parameter_results WHERE patient_id=? AND test_id=? AND parameter_id=? LIMIT 1",(patient_id,test_id,p_id))
+                    rr=cursor.fetchone()
                 if rr and rr["result_value"] is not None and str(rr["result_value"]).strip():
                     res=str(rr["result_value"]).strip()
                     result_is_bold = bool(rr["is_bold"])
@@ -15737,7 +15876,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     barcode_url = _code128b_data_uri(ref_no) or f"https://barcode.tec-it.com/barcode.ashx?data={ref_no}&code=Code128&dpi=96&hidehrt=true"
     if qr_token:
         # Dedicated, unauthenticated, read-only public page for this ONE report.
-        download_url = str(request.base_url).rstrip("/") + f"/public-report/{qr_token}"
+        download_url = _public_base_url(request) + f"/public-report/{qr_token}"
         qr_data = quote(download_url, safe="")
         # Local QR (no external call); remote URL is only the fallback when no
         # QR library (segno/qrcode) is installed on the server.
@@ -15853,6 +15992,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             }}
             
             .top-barcode-container {{ text-align: right; margin-bottom: 8px; }}
+            .barcode-info {{ text-align: right; font-size: 8px !important; line-height: 1.2; margin-top: 2px; white-space: nowrap; color: #000; }}
             .top-barcode-container img {{ height: {_bc_h}px; width: {_bc_w}px; object-fit: fill; display: block; margin-left: auto; }}
 
             .patient-box {{ border: none; border-radius: 0; padding: 4px 0; margin-bottom: 12px; background: transparent; }}
@@ -16162,6 +16302,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         <div class="report-page">
             <div class="top-barcode-container">
                 <img src="{barcode_url}" alt="Barcode">
+                {barcode_info_html}
             </div>
 
             {cancelled_report_banner_html}
