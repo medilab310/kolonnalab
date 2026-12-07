@@ -5576,6 +5576,151 @@ def _ensure_patients_dashboard_schema(conn, cursor):
         return test_code_col
 
 
+# -------------------------------------------------------------
+# Patients dashboard ("Test Results & Print") - shared look & feel.
+# Everything is scoped under `.pd` and built on the shell's theme
+# variables (--card, --text, --muted, --border, --primary,
+# --primary-soft) so Classic Blue / Dark / Emerald all keep working.
+# Presentation only: no query, route, form field or link changed.
+# -------------------------------------------------------------
+_PD_CSS = """
+body { font-family: 'Inter','Segoe UI',Arial,sans-serif; background: #f4f7fb; padding: 24px; margin: 0; }
+.pd { --pd-ok-bg:#dff5e7; --pd-ok-fg:#0b6234; --pd-wait-bg:#fff0d4; --pd-wait-fg:#8a4a00; --pd-danger:#c62828;
+      background: var(--card,#fff); color: var(--text,#12296b); border: 1px solid var(--border,#e3eaf6);
+      border-radius: 18px; box-shadow: var(--shadow,0 6px 22px rgba(13,71,161,.07)); padding: 22px;
+      display: flex; flex-direction: column; gap: 18px; max-width: 1400px; margin: 0 auto; box-sizing: border-box; }
+.pd *, .pd *::before, .pd *::after { box-sizing: border-box; }
+.pd a { text-decoration: none; }
+.pd-muted { color: var(--muted,#6b7a99); font-size: 13px; }
+.pd-tabs { display: flex; flex-wrap: wrap; gap: 10px; }
+.pd-tab { display: inline-flex; align-items: center; gap: 9px; height: 44px; padding: 0 18px; border-radius: 12px;
+          font-size: 14px; font-weight: 700; border: 1px solid var(--border,#e3eaf6); color: var(--primary,#0d47a1);
+          background: var(--card,#fff); }
+.pd-tab:hover { background: var(--primary-soft,#dce8fb); }
+.pd-tab.is-on { background: var(--primary,#0d47a1); color: var(--card,#fff); border-color: var(--primary,#0d47a1); }
+.pd-tab.pd-tab-danger { color: var(--pd-danger); border-color: rgba(198,40,40,.35); }
+.pd-tab.pd-tab-danger:hover { background: rgba(198,40,40,.08); }
+.pd-tab.pd-tab-danger.is-on { background: var(--pd-danger); color: #fff; border-color: var(--pd-danger); }
+.pd-notice { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px; font-weight: 700; font-size: 14px; }
+.pd-notice.ok { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+.pd-notice.bad { background: #fdecea; color: #c0392b; border: 1px solid #f5c6cb; }
+.pd-stats { display: flex; flex-wrap: wrap; gap: 12px; }
+.pd-stat { flex: 1 1 190px; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; cursor: pointer;
+           background: var(--card,#fff); border: 2px solid var(--border,#e3eaf6); color: var(--text,#12296b); text-align: left; font-family: inherit; }
+.pd-stat:hover { border-color: var(--primary,#0d47a1); }
+.pd-stat.is-on { border-color: var(--primary,#0d47a1); background: var(--primary-soft,#dce8fb); }
+.pd-stat-ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 18px; flex: 0 0 auto;
+               background: var(--primary-soft,#dce8fb); color: var(--primary,#0d47a1); }
+.pd-stat.is-on .pd-stat-ico { background: var(--primary,#0d47a1); color: var(--card,#fff); }
+.pd-stat b { display: block; font-size: 24px; line-height: 1.1; font-weight: 800; }
+.pd-stat small { display: block; font-size: 12.5px; color: var(--muted,#6b7a99); margin-top: 2px; font-weight: 600; }
+.pd-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; padding: 16px; border-radius: 14px;
+             background: var(--primary-soft,#dce8fb); }
+.pd-field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 170px; min-width: 0; }
+.pd-field.grow { flex: 2 1 260px; }
+.pd-field label { font-size: 12px; font-weight: 800; letter-spacing: .02em; color: var(--text,#12296b); }
+.pd-field input { height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border,#e3eaf6); background: var(--card,#fff);
+                  color: var(--text,#12296b); font-size: 14px; font-family: inherit; width: 100%; outline: none; }
+.pd-field input:focus { border-color: var(--primary,#0d47a1); box-shadow: 0 0 0 3px rgba(25,118,210,.25); }
+.pd-actions { display: flex; gap: 10px; }
+.pd-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 20px; border-radius: 10px;
+          font-size: 14px; font-weight: 700; cursor: pointer; border: 1px solid var(--border,#e3eaf6); background: var(--card,#fff);
+          color: var(--text,#12296b); font-family: inherit; }
+.pd-btn:hover { filter: brightness(.97); }
+.pd-btn-primary { background: var(--primary,#0d47a1); color: var(--card,#fff); border-color: var(--primary,#0d47a1); }
+.pd-btn-primary:hover { filter: brightness(1.12); }
+.pd-btn-danger { background: var(--pd-danger); color: #fff; border-color: var(--pd-danger); height: 38px; padding: 0 14px; font-size: 13px; }
+.pd-btn-sm { height: 38px; padding: 0 14px; font-size: 13px; }
+.pd-split { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.pd-listwrap { flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pd-listhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pd-list { display: flex; flex-direction: column; gap: 10px; }
+.pd-card { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; cursor: pointer;
+           border: 2px solid var(--border,#e3eaf6); background: var(--card,#fff); }
+.pd-card:hover { border-color: var(--primary,#0d47a1); }
+.pd-card.is-sel { border-color: var(--primary,#0d47a1); background: var(--primary-soft,#dce8fb); }
+.pd-card[hidden] { display: none; }
+.pd-av { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto; font-weight: 800; font-size: 15px;
+         background: var(--primary,#0d47a1); color: var(--card,#fff); }
+.pd-av-lg { width: 56px; height: 56px; font-size: 18px; }
+.pd-main { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pd-pick { all: unset; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+.pd-pick:focus-visible { outline: 3px solid rgba(25,118,210,.6); outline-offset: 3px; border-radius: 6px; }
+.pd-ref { padding: 3px 10px; border-radius: 8px; font-size: 12px; font-weight: 800; background: var(--primary-soft,#dce8fb); color: var(--primary,#0d47a1); }
+.pd-card.is-sel .pd-ref { background: var(--card,#fff); }
+.pd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pd-chip { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--primary-soft,#dce8fb);
+           color: var(--primary,#0d47a1); border: 1px solid var(--border,#e3eaf6); }
+.pd-card.is-sel .pd-chip { background: var(--card,#fff); }
+.pd-chip.more { background: var(--primary,#0d47a1); color: var(--card,#fff); border-color: var(--primary,#0d47a1); }
+.pd-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 0 auto; }
+.pd-when { font-size: 12px; color: var(--muted,#6b7a99); font-weight: 600; white-space: nowrap; }
+.pd-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 800; }
+.pd-ok { background: var(--pd-ok-bg); color: var(--pd-ok-fg); }
+.pd-wait { background: var(--pd-wait-bg); color: var(--pd-wait-fg); }
+.pd-open { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 700;
+           background: var(--primary,#0d47a1); color: var(--card,#fff); }
+.pd-open:hover { filter: brightness(1.12); }
+.pd-empty { padding: 40px 16px; text-align: center; border: 2px dashed var(--border,#e3eaf6); border-radius: 16px; color: var(--muted,#6b7a99); font-size: 14px; }
+.pd-detail { display: none; }
+.pd-panel { display: none; }
+@media (min-width: 1100px) {
+  .pd-panel { display: block; flex: 1 1 340px; min-width: 300px; max-width: 420px; border-radius: 18px; overflow: hidden;
+              border: 1px solid var(--border,#e3eaf6); background: var(--card,#fff); box-shadow: var(--shadow,0 6px 22px rgba(13,71,161,.07)); }
+  .pd-list { max-height: calc(100vh - 300px); min-height: 360px; overflow-y: auto; padding: 2px 6px 2px 2px; }
+}
+.pd-dhead { display: flex; align-items: center; gap: 14px; padding: 20px; background: var(--primary,#0d47a1); color: var(--card,#fff); }
+.pd-dhead .pd-av { background: var(--card,#fff); color: var(--primary,#0d47a1); }
+.pd-dname { font-size: 19px; font-weight: 800; line-height: 1.25; }
+.pd-dsub { font-size: 13px; opacity: .85; margin-top: 3px; }
+.pd-dbody { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+.pd-label { font-size: 11.5px; font-weight: 800; letter-spacing: .1em; color: var(--muted,#6b7a99); margin-bottom: 10px; }
+.pd-panel-hint { padding: 40px 20px; text-align: center; color: var(--muted,#6b7a99); font-size: 14px; }
+.pd-chips.big .pd-chip { padding: 6px 12px; font-size: 13px; border-radius: 10px; }
+.pd-pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.pd-tablewrap { overflow-x: auto; border: 1px solid var(--border,#e3eaf6); border-radius: 14px; }
+.pd-table { width: 100%; border-collapse: collapse; text-align: left; min-width: 860px; }
+.pd-table th { padding: 13px 16px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; font-weight: 800;
+               background: var(--primary-soft,#dce8fb); color: var(--primary,#0d47a1); }
+.pd-table td { padding: 14px 16px; border-top: 1px solid var(--border,#e3eaf6); font-size: 14px; color: var(--text,#12296b); }
+.pd-table tbody tr:hover { background: var(--primary-soft,#dce8fb); }
+.pd-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  body { padding: 8px; }
+  .pd { padding: 14px; border-radius: 14px; }
+  .pd-side { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; justify-content: space-between; }
+}
+"""
+
+
+def _pd_fmt_dt(raw):
+    """Turns a stored created_at value into ('01 Dec 2026', '03:10 AM').
+    Shows the stored wall-clock time as-is (no timezone conversion) and
+    falls back to the raw text if it cannot be parsed."""
+    text = str(raw or "").strip()
+    if not text:
+        return "N/A", ""
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.strftime("%d %b %Y"), dt.strftime("%I:%M %p")
+    except Exception:
+        pass
+    parts = text.replace("T", " ").split()
+    return (parts[0] if parts else text), (parts[1][:5] if len(parts) > 1 else "")
+
+
+def _pd_tabs(active):
+    """The Active Patients / Cancel Bills tab switcher (same links as before)."""
+    a_on = " is-on" if active == "active" else ""
+    c_on = " is-on" if active == "cancel" else ""
+    return (
+        '<div class="pd-tabs">'
+        f'<a class="pd-tab{a_on}" href="/patients-dashboard"><i class="fa-solid fa-users"></i> Active Patients</a>'
+        f'<a class="pd-tab pd-tab-danger{c_on}" href="/patients-dashboard?tab=cancel_bills"><i class="fa-solid fa-ban"></i> Cancel Bills</a>'
+        '</div>'
+    )
+
+
 def _render_cancel_bills_tab(conn, cursor, search, msg):
     """Renders the dedicated 'Cancel Bills' tab: a list of ACTIVE
     (not yet cancelled) bills with a Cancel Bill action per row, plus a
@@ -5617,33 +5762,35 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
         ref_no = f"PRI-{p_id:04d}"
         manual_bill_no = str(r["manual_bill_no"] or "").strip()
         display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
-        date_str = str(r["created_at"] or "N/A")
+        d_txt, t_txt = _pd_fmt_dt(r["created_at"])
+        when_txt = f"{d_txt} &middot; {t_txt}" if t_txt else d_txt
         amount = r["amount"] or 0
+        # The confirm() text is built for a JS string literal inside an HTML
+        # attribute, so it is escaped for both.
+        confirm_ref = html.escape(display_ref_no.replace("\\", "\\\\").replace("'", "\\'"), quote=True)
         rows_html += f"""
-        <tr style="border-bottom: 1px solid #eee; background: #fff;" onmouseover="this.style.background='#f9f9f9'" onmouseout="this.style.background='#fff'">
-            <td style="padding: 12px 15px; color: #64748b; font-size: 13px;">{date_str}</td>
-            <td style="padding: 12px 15px; font-weight: bold; color: #0f4c81;">{display_ref_no}</td>
-            <td style="padding: 12px 15px; color: #333; font-weight: 500;">{p_name}</td>
-            <td style="padding: 12px 15px; color: #475569;">{r['doctor_name']}</td>
-            <td style="padding: 12px 15px; color: #475569;">{r['center_name']}</td>
-            <td style="padding: 12px 15px; color: #475569; text-align:right;">{amount:,.2f}</td>
-            <td style="padding: 12px 15px;">
+        <tr>
+            <td class="pd-muted">{when_txt}</td>
+            <td><b style="color: var(--primary,#0d47a1);">{html.escape(display_ref_no)}</b></td>
+            <td><b>{html.escape(p_name)}</b></td>
+            <td>{html.escape(str(r['doctor_name']))}</td>
+            <td>{html.escape(str(r['center_name']))}</td>
+            <td class="num">{amount:,.2f}</td>
+            <td>
                 <form method="post" action="/invoices/{p_id}/cancel" style="margin:0;"
-                      onsubmit="return confirm('Are you sure you want to cancel Bill {display_ref_no}? This will permanently remove it from active reports.');">
-                    <button type="submit" style="background:#b91c1c; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:700; cursor:pointer;">🚫 Cancel Bill</button>
+                      onsubmit="return confirm('Are you sure you want to cancel Bill {confirm_ref}? This will permanently remove it from active reports.');">
+                    <button type="submit" class="pd-btn pd-btn-danger"><i class="fa-solid fa-ban"></i> Cancel Bill</button>
                 </form>
             </td>
         </tr>"""
 
     if not rows_html:
-        rows_html = """<tr><td colspan="7" style="text-align:center; padding:30px; color:#666; font-size:14px;">No active bills found.</td></tr>"""
+        rows_html = """<tr><td colspan="7" style="text-align:center; padding:36px;" class="pd-muted">No active bills found.</td></tr>"""
 
     msg_html = ""
     if msg:
         msg_html = f"""
-        <div style="background:#dcfce7; border:1px solid #86efac; color:#15803d; padding:12px 18px; border-radius:8px; margin-bottom:16px; font-weight:bold; display:flex; align-items:center; gap:10px;">
-            <i class="fa-solid fa-circle-check"></i> {html.escape(msg)}
-        </div>
+        <div class="pd-notice ok"><i class="fa-solid fa-circle-check"></i> {html.escape(msg)}</div>
         """
 
     return HTMLResponse(content=f"""
@@ -5652,54 +5799,47 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     <head>
         <title>Cancel Bills - Patients Dashboard</title>
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 30px; margin: 0; }}
-            .container {{ max-width: 1250px; margin: auto; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }}
-            h2 {{ color: #0f4c81; margin-top: 0; font-size: 22px; margin-bottom: 20px; }}
-            .filter-card {{ background: #f8fafc; padding: 16px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 20px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }}
-            .filter-card input {{ padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; outline: none; min-width: 280px; }}
-            .btn-search {{ background: #0f4c81; color: white; border: none; padding: 10px 22px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold; }}
-            .btn-reset {{ background: #e2e8f0; color: #334155; border: none; padding: 10px 15px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold; text-decoration: none; display: inline-flex; align-items: center; }}
-            table {{ width: 100%; border-collapse: collapse; margin-top: 10px; text-align: left; }}
-            th {{ background: #0f4c81; color: white; padding: 12px 15px; font-size: 13px; font-weight: bold; text-transform: uppercase; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; font-size: 13px; }}
-        </style>
+        <style>{_PD_CSS}</style>
     </head>
     <body>
-        <div class="container">
+        <div class="pd">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
-            <h2>🚫 Cancel Bills</h2>
+            <h2 style="margin:0; font-size:22px;">🚫 Cancel Bills</h2>
 
-            <div style="display:flex; gap:8px; margin-bottom:18px;">
-                <a href="/patients-dashboard" style="background:#fff; color:#0f4c81; border:1px solid #0f4c81; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">📋 Active Patients</a>
-                <a href="/patients-dashboard?tab=cancel_bills" style="background:#b91c1c; color:white; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">🚫 Cancel Bills</a>
-            </div>
+            {_pd_tabs("cancel")}
 
             {msg_html}
 
-            <form method="get" action="/patients-dashboard" class="filter-card">
+            <form method="get" action="/patients-dashboard" class="pd-filter">
                 <input type="hidden" name="tab" value="cancel_bills">
-                <input type="text" name="search" value="{search if search else ''}" placeholder="Search by Lab/Invoice No or Patient Name...">
-                <button type="submit" class="btn-search">🔍 Search</button>
-                <a href="/patients-dashboard?tab=cancel_bills" class="btn-reset">Reset</a>
+                <div class="pd-field grow">
+                    <label for="pdCancelSearch">Search Lab/Invoice No or Patient Name</label>
+                    <input id="pdCancelSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Search by Lab/Invoice No or Patient Name...">
+                </div>
+                <div class="pd-actions">
+                    <button type="submit" class="pd-btn pd-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+                    <a href="/patients-dashboard?tab=cancel_bills" class="pd-btn">Reset</a>
+                </div>
             </form>
 
-            <table>
-                <thead>
-                    <tr>
-                        <th>Date / Time</th>
-                        <th>Lab / Invoice No</th>
-                        <th>Patient Name</th>
-                        <th>Doctor</th>
-                        <th>Collecting Center</th>
-                        <th style="text-align:right;">Total Amount (LKR)</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {rows_html}
-                </tbody>
-            </table>
+            <div class="pd-tablewrap">
+                <table class="pd-table">
+                    <thead>
+                        <tr>
+                            <th>Date / Time</th>
+                            <th>Lab / Invoice No</th>
+                            <th>Patient Name</th>
+                            <th>Doctor</th>
+                            <th>Collecting Center</th>
+                            <th style="text-align:right;">Total Amount (LKR)</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows_html}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </body>
     </html>""")
@@ -5819,7 +5959,11 @@ def patients_dashboard(
         for row in cursor.fetchall():
             verified_patient_ids.add(row["patient_id"])
 
-    table_rows_html = ""
+    def _e(value):
+        return html.escape(str(value if value is not None else ""), quote=True)
+
+    cards_html = ""
+    n_verified = 0
     for pat in patients:
         p_id = pat["id"]
         ref_no = f"#{p_id}"
@@ -5829,32 +5973,75 @@ def patients_dashboard(
         patient_name = f"{title_val} {name_val}".strip()
 
         created_at_raw = pat["created_at"] if "created_at" in pat.keys() and pat["created_at"] else ""
-        date_str = str(created_at_raw).split()[0] if created_at_raw else "N/A"
+        date_txt, time_txt = _pd_fmt_dt(created_at_raw)
+        when_txt = f"{date_txt} &middot; {time_txt}" if time_txt else date_txt
 
         test_codes_list = tests_by_patient.get(p_id, [])
-        tests_display = ", ".join(test_codes_list) if test_codes_list else '<span style="color: #94a3b8; font-style: italic;">No tests</span>'
-
         has_any_result = p_id in verified_patient_ids
-        status_badge = '<span style="background: #27ae60; color: white; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: bold;">✓ Verified</span>' if has_any_result else '<span style="background: #e74c3c; color: white; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: bold;">⏳ Pending</span>'
+        if has_any_result:
+            n_verified += 1
+            status_key = "verified"
+            status_badge = '<span class="pd-badge pd-ok"><i class="fa-solid fa-circle-check"></i> Verified</span>'
+        else:
+            status_key = "pending"
+            status_badge = '<span class="pd-badge pd-wait"><i class="fa-solid fa-hourglass-half"></i> Pending</span>'
 
-        table_rows_html += f"""
-        <tr style="border-bottom: 1px solid #eee; background: #fff;" onmouseover="this.style.background='#f9f9f9'" onmouseout="this.style.background='#fff'">
-            <td style="padding: 12px 15px; font-weight: bold; color: #0f4c81;">{ref_no}</td>
-            <td style="padding: 12px 15px; color: #333; font-weight: 500;">{patient_name}</td>
-            <td style="padding: 12px 15px; color: #475569; font-weight: 500;">{tests_display}</td>
-            <td style="padding: 12px 15px; color: #64748b; font-size: 13px;">{date_str}</td>
-            <td style="padding: 12px 15px;">
-                <a href="/patient-results/{p_id}" style="text-decoration: none;">{status_badge}</a>
-            </td>
-        </tr>"""
+        _words = [w for w in re.findall(r"[^\W_]+", name_val or patient_name)]
+        initials = "".join(w[0] for w in _words[:2]).upper() or "?"
 
-    if not table_rows_html:
-        table_rows_html = """
-        <tr>
-            <td colspan="5" style="text-align: center; padding: 30px; color: #666; font-size: 14px;">
-                🔍 කිසිදු රෝගියෙකු හමු නොවී ඇත (No matching patients found).
-            </td>
-        </tr>
+        shown = test_codes_list[:4]
+        extra = len(test_codes_list) - len(shown)
+        if test_codes_list:
+            preview_chips = "".join(f'<span class="pd-chip">{_e(t)}</span>' for t in shown)
+            if extra > 0:
+                preview_chips += f'<span class="pd-chip more">+{extra} more</span>'
+            all_chips = "".join(f'<span class="pd-chip">{_e(t)}</span>' for t in test_codes_list)
+        else:
+            preview_chips = '<span class="pd-muted" style="font-style:italic;">No tests</span>'
+            all_chips = preview_chips
+
+        cards_html += f"""
+        <div class="pd-card" data-status="{status_key}">
+            <span class="pd-av">{_e(initials)}</span>
+            <div class="pd-main">
+                <button type="button" class="pd-pick">
+                    <span>{_e(patient_name)}</span>
+                    <span class="pd-ref">{_e(ref_no)}</span>
+                </button>
+                <div class="pd-chips">{preview_chips}</div>
+            </div>
+            <div class="pd-side">
+                {status_badge}
+                <span class="pd-when">{when_txt}</span>
+                <a class="pd-open" href="/patient-results/{p_id}"><i class="fa-solid fa-print"></i> Open / Print</a>
+            </div>
+            <div class="pd-detail">
+                <div class="pd-dhead">
+                    <span class="pd-av pd-av-lg">{_e(initials)}</span>
+                    <div>
+                        <div class="pd-dname">{_e(patient_name)}</div>
+                        <div class="pd-dsub">Ref {_e(ref_no)} &middot; {when_txt}</div>
+                    </div>
+                </div>
+                <div class="pd-dbody">
+                    <div><div class="pd-label">STATUS</div>{status_badge}</div>
+                    <div>
+                        <div class="pd-label">ASSIGNED TESTS &middot; {len(test_codes_list)}</div>
+                        <div class="pd-chips big">{all_chips}</div>
+                    </div>
+                    <a class="pd-btn pd-btn-primary" href="/patient-results/{p_id}"><i class="fa-solid fa-print"></i> Open Results / Print</a>
+                </div>
+            </div>
+        </div>"""
+
+    n_all = len(patients)
+    n_pending = n_all - n_verified
+
+    if not cards_html:
+        cards_html = """
+        <div class="pd-empty">
+            🔍 කිසිදු රෝගියෙකු හමු නොවී ඇත (No matching patients found).
+        </div>
         """
 
     conn.close()
@@ -5877,89 +6064,135 @@ def patients_dashboard(
     range_end = min(offset + page_size, total_patients)
 
     pagination_html = f"""
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px; flex-wrap:wrap; gap:10px;">
-        <span style="font-size:12.5px; color:#64748b;">
+    <div class="pd-pager">
+        <span class="pd-muted">
             Showing {range_start}-{range_end} of {total_patients} patients &nbsp;|&nbsp; Page {page} of {total_pages}
         </span>
-        <div style="display:flex; gap:8px;">
-            <a href="{_page_url(page - 1)}" style="{prev_disabled} background:#e2e8f0; color:#334155; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">&larr; Previous</a>
-            <a href="{_page_url(page + 1)}" style="{next_disabled} background:#0f4c81; color:white; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">Next &rarr;</a>
+        <div class="pd-actions">
+            <a class="pd-btn pd-btn-sm" style="{prev_disabled}" href="{_page_url(page - 1)}">&larr; Previous</a>
+            <a class="pd-btn pd-btn-sm pd-btn-primary" style="{next_disabled}" href="{_page_url(page + 1)}">Next &rarr;</a>
         </div>
     </div>
     """
+
+    cancelled_notice = ""
+    if cancelled_bill:
+        cancelled_notice = f"""
+        <div class="pd-notice bad">
+            <i class="fa-solid fa-circle-check"></i> Bill {html.escape(cancelled_bill)} has been cancelled and moved to Cancelled Records.
+        </div>
+        """
 
     return f"""
     <!DOCTYPE html>
     <html>
     <head>
         <title>Patients Result Management Dashboard</title>
-        <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 30px; margin: 0; }}
-            .container {{ max-width: 1150px; margin: auto; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }}
-            h2 {{ color: #0f4c81; margin-top: 0; font-size: 22px; margin-bottom: 20px; }}
-            .filter-card {{ background: #f8fafc; padding: 20px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 20px; display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-end; }}
-            .filter-group {{ display: flex; flex-direction: column; flex: 1; min-width: 220px; }}
-            .filter-group label {{ font-size: 13px; font-weight: bold; color: #334155; margin-bottom: 6px; }}
-            .filter-group input {{ padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; outline: none; background: white; }}
-            .btn-search {{ background: #0f4c81; color: white; border: none; padding: 10px 22px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold; height: 38px; }}
-            .btn-reset {{ background: #e2e8f0; color: #334155; border: none; padding: 10px 15px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold; height: 38px; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }}
-            table {{ width: 100%; border-collapse: collapse; margin-top: 10px; text-align: left; }}
-            th {{ background: #0f4c81; color: white; padding: 12px 15px; font-size: 13px; font-weight: bold; text-transform: uppercase; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; font-size: 13px; }}
-        </style>
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <style>{_PD_CSS}</style>
     </head>
     <body>
-        <div class="container">
+        <div class="pd">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
-            <h2>Patients Result Management Dashboard</h2>
+            <h2 style="margin:0; font-size:22px;">Patients Result Management Dashboard</h2>
 
-            <div style="display:flex; gap:8px; margin-bottom:18px;">
-                <a href="/patients-dashboard" style="background:#0f4c81; color:white; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">📋 Active Patients</a>
-                <a href="/patients-dashboard?tab=cancel_bills" style="background:#fff; color:#b91c1c; border:1px solid #b91c1c; padding:8px 16px; border-radius:6px; text-decoration:none; font-weight:bold; font-size:13px;">🚫 Cancel Bills</a>
+            {_pd_tabs("active")}
+
+            {cancelled_notice}
+
+            <div class="pd-stats" role="group" aria-label="Filter this page by status">
+                <button type="button" class="pd-stat is-on" data-f="all">
+                    <span class="pd-stat-ico"><i class="fa-solid fa-users"></i></span>
+                    <span><b>{n_all}</b><small>Patients on this page</small></span>
+                </button>
+                <button type="button" class="pd-stat" data-f="pending">
+                    <span class="pd-stat-ico"><i class="fa-solid fa-hourglass-half"></i></span>
+                    <span><b>{n_pending}</b><small>Pending results</small></span>
+                </button>
+                <button type="button" class="pd-stat" data-f="verified">
+                    <span class="pd-stat-ico"><i class="fa-solid fa-circle-check"></i></span>
+                    <span><b>{n_verified}</b><small>Verified</small></span>
+                </button>
             </div>
 
-            {f'''
-            <div style="background:#fdecea; border:1px solid #f5c6cb; color:#c0392b; padding:12px 18px; border-radius:8px; margin-bottom:16px; font-weight:bold; display:flex; align-items:center; gap:10px;">
-                <i class="fa-solid fa-circle-check"></i> Bill {html.escape(cancelled_bill)} has been cancelled and moved to Cancelled Records.
-            </div>
-            ''' if cancelled_bill else ''}
-            
-            <form method="get" action="/patients-dashboard" class="filter-card">
-                <div class="filter-group" style="flex: 2;">
-                    <label>Search Patient (Name, Ref No)</label>
-                    <input type="text" name="search" value="{search if search else ''}" placeholder="Type name or ref no...">
+            <form method="get" action="/patients-dashboard" class="pd-filter">
+                <div class="pd-field grow">
+                    <label for="pdSearch">Search Patient (Name, Ref No)</label>
+                    <input id="pdSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Type name or ref no...">
                 </div>
-                <div class="filter-group">
-                    <label>Start Date</label>
-                    <input type="date" name="start_date" value="{start_date if start_date else ''}">
+                <div class="pd-field">
+                    <label for="pdStart">Start Date</label>
+                    <input id="pdStart" type="date" name="start_date" value="{html.escape(start_date or '', quote=True)}">
                 </div>
-                <div class="filter-group">
-                    <label>End Date</label>
-                    <input type="date" name="end_date" value="{end_date if end_date else ''}">
+                <div class="pd-field">
+                    <label for="pdEnd">End Date</label>
+                    <input id="pdEnd" type="date" name="end_date" value="{html.escape(end_date or '', quote=True)}">
                 </div>
-                <div style="display: flex; gap: 8px;">
-                    <button type="submit" class="btn-search">🔍 Search</button>
-                    <a href="/patients-dashboard" class="btn-reset">Reset</a>
+                <div class="pd-actions">
+                    <button type="submit" class="pd-btn pd-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+                    <a href="/patients-dashboard" class="pd-btn">Reset</a>
                 </div>
             </form>
-            
-            <table>
-                <thead>
-                    <tr>
-                        <th>Ref No</th>
-                        <th>Patient Name</th>
-                        <th>Assigned Tests</th>
-                        <th>Date</th>
-                        <th>Status / Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {table_rows_html}
-                </tbody>
-            </table>
+
+            <div class="pd-split">
+                <section class="pd-listwrap" aria-label="Patients">
+                    <div class="pd-listhead">
+                        <b>Patients</b>
+                        <span class="pd-muted" id="pdFilterNote"></span>
+                    </div>
+                    <div class="pd-list" id="pdList">
+                        {cards_html}
+                    </div>
+                    <div class="pd-empty" id="pdNoMatch" hidden>No patients with this status on this page.</div>
+                </section>
+                <aside class="pd-panel" id="pdPanel" aria-live="polite">
+                    <div class="pd-panel-hint">Select a patient to see their tests and open the report.</div>
+                </aside>
+            </div>
 
             {pagination_html}
         </div>
+        <script>
+        (function () {{
+            var cards = [].slice.call(document.querySelectorAll('#pdList .pd-card'));
+            var panel = document.getElementById('pdPanel');
+            var stats = [].slice.call(document.querySelectorAll('.pd-stat'));
+            var noMatch = document.getElementById('pdNoMatch');
+            var note = document.getElementById('pdFilterNote');
+
+            function select(card) {{
+                cards.forEach(function (c) {{ c.classList.toggle('is-sel', c === card); }});
+                var d = card && card.querySelector('.pd-detail');
+                if (panel && d) {{ panel.innerHTML = d.innerHTML; }}
+            }}
+
+            function applyFilter(f) {{
+                var visible = [];
+                cards.forEach(function (c) {{
+                    var show = (f === 'all') || c.getAttribute('data-status') === f;
+                    c.hidden = !show;
+                    if (show) visible.push(c);
+                }});
+                stats.forEach(function (s) {{ s.classList.toggle('is-on', s.getAttribute('data-f') === f); }});
+                if (noMatch) noMatch.hidden = !(cards.length && !visible.length);
+                if (note) note.textContent = f === 'all' ? '' : 'Showing ' + f + ' only';
+                var cur = cards.filter(function (c) {{ return c.classList.contains('is-sel') && !c.hidden; }})[0];
+                if (!cur && visible.length) select(visible[0]);
+                if (!visible.length && panel) panel.innerHTML = '<div class="pd-panel-hint">Select a patient to see their tests and open the report.</div>';
+            }}
+
+            cards.forEach(function (c) {{
+                c.addEventListener('click', function (e) {{
+                    if (e.target.closest('a')) return;
+                    select(c);
+                }});
+            }});
+            stats.forEach(function (s) {{
+                s.addEventListener('click', function () {{ applyFilter(s.getAttribute('data-f')); }});
+            }});
+            if (cards.length) select(cards[0]);
+        }})();
+        </script>
     </body>
     </html>"""
 
