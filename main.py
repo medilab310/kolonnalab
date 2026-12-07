@@ -2348,6 +2348,20 @@ def normalize_wa_phone(raw) -> str:
     return digits
 
 
+# Reference number prefix (KOL-0001). Another lab can change it with the
+# REF_PREFIX environment variable, without touching the code.
+REF_PREFIX = re.sub(r"[^A-Za-z0-9]", "", os.environ.get("REF_PREFIX", "KOL")).upper() or "KOL"
+
+
+def _norm_scan(text) -> str:
+    """Search text from a barcode scanner ('KOL-0004|Mr. X|34Y|...') -> '4'
+    (the patient id). Old PRI- references still work. Anything else is
+    returned unchanged (stripped)."""
+    t = str(text or "").strip()
+    m_ = re.match(r"^(?:PRI|%s)-0*(\d+)(?:\||$)" % re.escape(REF_PREFIX), t, re.I)
+    return m_.group(1) if m_ else t
+
+
 def _public_base_url(request: Request) -> str:
     # Optional: set PUBLIC_BASE_URL (e.g. https://reports.mylab.lk) in the host's
     # environment so QR codes / WhatsApp links always use the lab's real public
@@ -5184,7 +5198,7 @@ def _render_test_count_page(request: Request):
         for r in cursor.fetchall():
             created = str(r[11] or "").replace("T", " ")
             pid = int(r[5])
-            ref = f"PRI-{pid:04d}" + (f" / {r[12]}" if r[12] else "")
+            ref = f"{REF_PREFIX}-{pid:04d}" + (f" / {r[12]}" if r[12] else "")
             rows.append({
                 "tid": r[0], "code": str(r[1]).strip(), "test": str(r[2] or "").strip(),
                 "dept": str(r[3]).strip() or "General", "price": float(r[4] or 0),
@@ -5811,7 +5825,7 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     where_params = []
 
     if search and search.strip():
-        search_term = f"%{search.strip()}%"
+        search_term = f"%{_norm_scan(search)}%"
         where_sql += " AND (p.name LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ?)"
         where_params.extend([search_term, search_term, search_term])
 
@@ -5839,7 +5853,7 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     for r in rows:
         p_id = r["patient_id"]
         p_name = f"{(r['title'] or '').strip()} {(r['name'] or '').strip()}".strip()
-        ref_no = f"PRI-{p_id:04d}"
+        ref_no = f"{REF_PREFIX}-{p_id:04d}"
         manual_bill_no = str(r["manual_bill_no"] or "").strip()
         display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
         d_txt, t_txt = _pd_fmt_dt(r["created_at"])
@@ -5952,7 +5966,7 @@ def patients_dashboard(
     where_params = []
 
     if search and search.strip():
-        search_term = f"%{search.strip()}%"
+        search_term = f"%{_norm_scan(search)}%"
         where_sql += " AND (CAST(id AS TEXT) LIKE ? OR name LIKE ?)"
         where_params.extend([search_term, search_term])
 
@@ -7714,7 +7728,7 @@ def add_test_entry(request: Request, search: str = "", selected_patient_id: int 
     cursor = conn.cursor()
 
     if search:
-        search_term = f"%{search}%"
+        search_term = f"%{_norm_scan(search)}%"
         cursor.execute("""
             SELECT p.id, p.title, p.name, p.age_years, p.age_months, p.age_days, p.gender, p.phone
             FROM patients p
@@ -9822,7 +9836,7 @@ def test_entry_page(patient_id: int, test_id: int):
     if bool(p_dict.get("is_cancelled")):
         conn.close()
         manual_bill_no = str(p_dict.get("manual_bill_no") or "").strip()
-        ref_no = f"PRI-{patient_id:04d}"
+        ref_no = f"{REF_PREFIX}-{patient_id:04d}"
         display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
         return render_cancelled_bill_page(display_ref_no)
 
@@ -10525,7 +10539,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
     if bool(p.get("is_cancelled")):
         conn.close()
         manual_bill_no = str(p.get("manual_bill_no") or "").strip()
-        ref_no = f"PRI-{patient_id:04d}"
+        ref_no = f"{REF_PREFIX}-{patient_id:04d}"
         display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
         return render_cancelled_bill_page(display_ref_no)
 
@@ -11344,7 +11358,7 @@ def cancel_invoice(invoice_id: int, request: Request):
     conn.commit()
     conn.close()
 
-    ref_no = f"PRI-{invoice_id:04d}"
+    ref_no = f"{REF_PREFIX}-{invoice_id:04d}"
     manual_bill_no = str(row["manual_bill_no"] or "").strip()
     display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
     success_msg = f"Bill {display_ref_no} cancelled successfully."
@@ -13043,7 +13057,7 @@ async def save_test_results(request: Request):
         p_row = cursor.fetchone()
         if p_row and bool(p_row["is_cancelled"]):
             conn.close()
-            return render_cancelled_bill_page(f"PRI-{patient_id:04d}")
+            return render_cancelled_bill_page(f"{REF_PREFIX}-{patient_id:04d}")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS patient_parameter_results (
@@ -13581,7 +13595,7 @@ def _build_public_report_html(patient_id: int, test_id: int, request: Request):
     Only used by the two /public-report/{token} routes."""
     built = _build_report_html(patient_id, test_id, request, letterhead=1, public=True)
     if isinstance(built, str):
-        ref_no = f"PRI-{patient_id:04d}"
+        ref_no = f"{REF_PREFIX}-{patient_id:04d}"
         remote = f"https://barcode.tec-it.com/barcode.ashx?data={ref_no}&code=Code128&dpi=96&hidehrt=true"
         local = _code128b_data_uri(ref_no)
         if local and remote in built:
@@ -13862,7 +13876,7 @@ def public_report_view(token: str, request: Request, embed: int = 0, autodl: int
 function prLocalPdf(){{
   var el = document.querySelector('.report-page') || document.body;
   html2pdf().set({{
-    margin: 0, filename: 'Report_PRI-{patient_id:04d}_{test_id}.pdf',
+    margin: 0, filename: 'Report_{REF_PREFIX}-{patient_id:04d}_{test_id}.pdf',
     image: {{type: 'jpeg', quality: 0.98}},
     html2canvas: {{scale: 2, useCORS: true}},
     jsPDF: {{unit: 'mm', format: 'a4', orientation: 'portrait'}}
@@ -13938,7 +13952,7 @@ def whatsapp_share_report(patient_id: int, test_id: int, request: Request):
         p_cols = [desc[0] for desc in cursor.description]
         patient = dict(zip(p_cols, p_row))
         if bool(patient.get("is_cancelled")):
-            return render_cancelled_bill_page(f"PRI-{patient_id:04d}")
+            return render_cancelled_bill_page(f"{REF_PREFIX}-{patient_id:04d}")
 
         cursor.execute("SELECT result FROM patient_assigned_tests WHERE patient_id = ? AND test_id = ? LIMIT 1",
                        (patient_id, test_id))
@@ -14000,7 +14014,7 @@ def whatsapp_share_multi(patient_id: int, request: Request, tests: str = ""):
         p_cols = [desc[0] for desc in cursor.description]
         patient = dict(zip(p_cols, p_row))
         if bool(patient.get("is_cancelled")):
-            return render_cancelled_bill_page(f"PRI-{patient_id:04d}")
+            return render_cancelled_bill_page(f"{REF_PREFIX}-{patient_id:04d}")
 
         cursor.execute("""
             SELECT pat.test_id, pat.result, COALESCE(t.test_name, 'Test') AS test_name
@@ -14258,7 +14272,7 @@ def shared_report_view(token: str, request: Request):
         return HTMLResponse("<h2 style='font-family:Arial; text-align:center; margin-top:80px; color:#e74c3c;'>This report link is invalid or has expired.</h2>", status_code=404)
 
     patient_id, test_id = row[0], row[1]
-    lab_no = f"PRI-{patient_id:04d}"
+    lab_no = f"{REF_PREFIX}-{patient_id:04d}"
     inner_report = _build_report_html(patient_id, test_id, request, letterhead=1, public=True)
     if isinstance(inner_report, HTMLResponse):
         inner_html = inner_report.body.decode("utf-8")
@@ -15283,7 +15297,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         or "Main Branch"
     )
 
-    ref_no = f"PRI-{patient.get('id', 0):04d}"
+    ref_no = f"{REF_PREFIX}-{patient.get('id', 0):04d}"
     manual_bill_no = str(patient.get("manual_bill_no") or "").strip()
     # Keep the existing reference number unchanged when no manual bill was
     # entered; otherwise append it exactly once using the requested slash.
@@ -15326,11 +15340,18 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
 
     recv_parsed = format_report_datetime(recv_raw_value) if recv_raw_value else None
     received_on = recv_parsed if recv_parsed else "N/A"
-    barcode_info_html = (
-        '<div class="barcode-info">'
-        + html.escape(" | ".join(x for x in (str(patient_name or "").strip(), str(gender_age or "").strip(), str(received_on or "").strip()) if x))
-        + '</div>'
-    )
+    # The barcode itself carries: ref no | name | age | date time (nothing is
+    # printed under it). Plain ASCII only (Code 128-B); long names are cut so the
+    # barcode stays scannable.
+    def _bc_clean(x):
+        return " ".join(str(x or "").encode("ascii", "ignore").decode("ascii").split())
+    _bc_age = _bc_clean(str(gender_age or "").split("/")[-1]).replace(" ", "")
+    _bc_dt = _bc_clean(received_on)
+    try:
+        _bc_dt = datetime.strptime(_bc_dt, "%d/%m/%Y %I:%M %p").strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        pass
+    barcode_payload = "|".join(x for x in (_bc_clean(ref_no), _bc_clean(patient_name)[:26], _bc_age, _bc_dt) if x and x != "N/A")
 
     department = "GENERAL"
     specimen = "N/A"
@@ -15873,7 +15894,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
 
     # Barcode is drawn locally (no request to barcode.tec-it.com); the remote
     # URL stays only as a fallback if the local encoder ever fails.
-    barcode_url = _code128b_data_uri(ref_no) or f"https://barcode.tec-it.com/barcode.ashx?data={ref_no}&code=Code128&dpi=96&hidehrt=true"
+    barcode_url = _code128b_data_uri(barcode_payload) or _code128b_data_uri(ref_no) or f"https://barcode.tec-it.com/barcode.ashx?data={ref_no}&code=Code128&dpi=96&hidehrt=true"
     if qr_token:
         # Dedicated, unauthenticated, read-only public page for this ONE report.
         download_url = _public_base_url(request) + f"/public-report/{qr_token}"
@@ -15905,6 +15926,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _side_mm = 15.0
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
+    # A longer payload needs a wider barcode to stay readable (>= ~0.8 px per module).
+    _bc_w = max(_bc_w, min(620, int((11 * (len(barcode_payload) + 2) + 33) * 0.8)))
 
     if show_letterhead_bg:
         screen_bg_css = (
@@ -15992,7 +16015,6 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             }}
             
             .top-barcode-container {{ text-align: right; margin-bottom: 8px; }}
-            .barcode-info {{ text-align: right; font-size: 8px !important; line-height: 1.2; margin-top: 2px; white-space: nowrap; color: #000; }}
             .top-barcode-container img {{ height: {_bc_h}px; width: {_bc_w}px; object-fit: fill; display: block; margin-left: auto; }}
 
             .patient-box {{ border: none; border-radius: 0; padding: 4px 0; margin-bottom: 12px; background: transparent; }}
@@ -16302,7 +16324,6 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         <div class="report-page">
             <div class="top-barcode-container">
                 <img src="{barcode_url}" alt="Barcode">
-                {barcode_info_html}
             </div>
 
             {cancelled_report_banner_html}
@@ -16626,7 +16647,7 @@ def sales_analytics_page(
     # Shared helper for the detailed doctor-wise / center-wise views: renders one
     # bill row using the exact same 7-column structure as the main sales table.
     def _detail_bill_row_html(r):
-        ref_no = f"PRI-{r['patient_id']:04d}"
+        ref_no = f"{REF_PREFIX}-{r['patient_id']:04d}"
         display_ref_no = f"{ref_no} / {r['manual_bill_no']}" if r["manual_bill_no"] else ref_no
         date_str = str(r["created_at"] or "").split(" ")[0]
         patient_name = f"{r['title'] or ''} {r['name'] or ''}".strip()
@@ -16733,7 +16754,7 @@ def sales_analytics_page(
         table_header_html = "<th>Date / Time</th><th>Invoice / Lab No</th><th>Patient Name</th><th>Doctor Name</th><th>Collecting Center</th><th style='text-align:right;'>Cancelled Bill Amount (LKR)</th>"
         body_rows = ""
         for r in cancelled_rows:
-            ref_no = f"PRI-{r['patient_id']:04d}"
+            ref_no = f"{REF_PREFIX}-{r['patient_id']:04d}"
             display_ref_no = f"{ref_no} / {r['manual_bill_no']}" if r["manual_bill_no"] else ref_no
             date_str = str(r["created_at"] or "")
             patient_name = f"{r['title'] or ''} {r['name'] or ''}".strip()
@@ -16762,7 +16783,7 @@ def sales_analytics_page(
         table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th><th style='text-align:right;'>Amount (LKR)</th>"
         body_rows = ""
         for r in sales_rows:
-            ref_no = f"PRI-{r['patient_id']:04d}"
+            ref_no = f"{REF_PREFIX}-{r['patient_id']:04d}"
             display_ref_no = f"{ref_no} / {r['manual_bill_no']}" if r["manual_bill_no"] else ref_no
             date_str = str(r["created_at"] or "").split(" ")[0]
             patient_name = f"{r['title'] or ''} {r['name'] or ''}".strip()
