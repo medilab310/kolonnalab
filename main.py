@@ -5640,6 +5640,11 @@ body { font-family: 'Inter','Segoe UI',Arial,sans-serif; background: #f4f7fb; pa
 .pd-empty td { text-align: center; padding: 28px 14px; color: var(--muted,#6b7a99); }
 .pd-pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 @media (max-width: 640px) { body { padding: 8px; } .pd { padding: 14px; } }
+/* Slimmer page title bar on this page only (shell default: 56px tall, 22px text). */
+html body.ms .ms-page-titlebar { min-height: 42px; gap: 10px; margin: 0 0 14px; padding: 0 20px; border-radius: 10px;
+                                 font-size: 15px; font-weight: 700; letter-spacing: .4px; box-shadow: 0 2px 6px rgba(15,55,130,.12); }
+html body.ms .ms-page-titlebar > i:first-child { font-size: 15px; }
+html body.ms .ms-titlebar-rule { height: 2px; margin-left: 14px; }
 """
 
 
