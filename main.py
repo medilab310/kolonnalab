@@ -10622,7 +10622,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                         <input type="hidden" name="test_id" value="{t_id}">
                         <input type="hidden" name="assigned_id" value="{assigned_id}">
                         
-                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; margin-bottom: 10px;">
+                        <div class="rt-toolbar" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; margin-bottom: 10px;">
                             <div style="display: flex; align-items: center; gap: 10px;">
                                 {lock_badge_html}
                             </div>
@@ -10642,7 +10642,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                 
                 if params:
                     categories_html += f"""
-                    <div style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); gap:8px; padding-bottom:4px; margin-bottom:4px; border-bottom:1px solid #e2e8f0; font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.3px;">
+                    <div class="rt-head" style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); gap:8px; padding-bottom:4px; margin-bottom:4px; border-bottom:1px solid #e2e8f0; font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.3px;">
                         <span>Parameter</span><span>Result</span><span style="text-align:center;">Bold</span><span>Unit</span><span>Ref. Range</span>
                     </div>
                     <div style="display: grid; gap: 4px; margin-bottom: 8px;">"""
@@ -10658,7 +10658,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                         unit_html = f'<span style="font-size:11.5px;color:#64748b;">{html.escape(str(unit_val))}</span>' if unit_val else '<span></span>'
 
                         categories_html += f"""
-                        <div style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); align-items: center; gap: 8px; padding: 2px 0;">
+                        <div class="rt-row" style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); align-items: center; gap: 8px; padding: 2px 0;">
                             <label style="font-size: 13px; font-weight: 600; color: #475569;">{html.escape(str(p_name_val))}</label>
                             <input type="text" name="param_{t_id}_{p_id_param}" value="{html.escape(str(final_val))}" placeholder="Result..." class="param-input" onkeydown="handleParamKeyNav(event, this)" {value_input_attr}>
                             <label style="display:flex;align-items:center;gap:3px;font-size:10.5px;color:#64748b;cursor:{'not-allowed' if has_results else 'pointer'};white-space:nowrap;" title="Print this result in bold on the report">
@@ -10799,31 +10799,63 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
         <title>Patient Result Management</title>
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
         <style>
-            * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
+            /* Reset scoped to this page's content so it no longer leaks into the shared header/sidebar. */
+            :where(.container, .container *) {{ box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif; }}
             body {{ background: #f4f7fe; color: #1b2559; padding: 24px; }}
             .container {{ max-width: 1400px; margin: auto; }}
-            .top-bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }}
-            .back-link {{ color: #0d47a1; text-decoration: none; font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; }}
-            .main-grid {{ display: grid; grid-template-columns: minmax(360px, 0.36fr) minmax(0, 1fr); gap: 22px; align-items: start; }}
+            .top-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }}
+            .back-link {{ color: #0d47a1; text-decoration: none; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; gap: 7px;
+                         padding: 7px 14px; border: 1px solid #c3d2ea; border-radius: 6px; background: #fff; }}
+            .back-link:hover {{ background: #eaf1fc; }}
+            .main-grid {{ display: grid; grid-template-columns: minmax(300px, 0.3fr) minmax(0, 1fr); gap: 18px; align-items: start; }}
             @media (max-width: 992px) {{ .main-grid {{ grid-template-columns: 1fr; }} }}
-            .result-test-tabs {{ display:flex; flex-wrap:wrap; gap:9px; margin:0 0 12px; }}
-            .result-test-tab {{ min-width:145px; padding:10px 16px; border:1.5px solid #ef4444; border-radius:12px; background:#fee2e2; color:#991b1b; font-size:14px; font-weight:700; cursor:pointer; text-align:center; }}
-            .result-test-tab:before {{ content:'•'; color:#dc2626; margin-right:8px; }}
-            .result-test-tab[data-saved="true"] {{ background:#dcfce7; border-color:#22c55e; color:#166534; }}
-            .result-test-tab[data-saved="true"]:before {{ color:#16a34a; }}
-            .result-test-tab.active {{ box-shadow:0 0 0 2px rgba(15,23,42,.16); }}
-            .result-test-card {{ background:#fff !important; border-color:#cbd5e1 !important; }}
-            .result-test-category > h4 {{ background:#e2e8f0 !important; border-left-color:#0d47a1 !important; }}
-            @media(max-width:640px) {{ .card-box {{ padding:14px; }} .result-test-tab {{ flex:1 1 42%; min-width:0; padding:9px 8px; }} }}
-            .card-box {{ background: white; padding: 22px; border-radius: 12px; box-shadow: 0px 8px 24px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
-            .card-box h3 {{ font-size: 16px; color: #0d47a1; font-weight: 700; margin-bottom: 18px; border-bottom: 2px solid #f1f5f9; padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }}
-            .form-group {{ margin-bottom: 14px; }}
-            .form-group label {{ display: block; font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 5px; }}
-            .form-group input, .form-group select {{ width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; background: #f8fafc; }}
-            .form-group input:focus, .form-group select:focus {{ border-color: #0d47a1; background: white; }}
+            .card-box {{ background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 2px 10px rgba(15,55,130,.06); border: 1px solid #e2e8f0; }}
+            .card-box h3 {{ font-size: 14px; color: #0d47a1; font-weight: 700; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;
+                           display: flex; justify-content: space-between; align-items: center; }}
+            .form-group {{ margin-bottom: 11px; }}
+            .form-group label {{ display: block; font-size: 11.5px; font-weight: 700; color: #475569; margin-bottom: 4px; }}
+            .form-group input, .form-group select {{ width: 100%; height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; outline: none; background: #fff; }}
+            .form-group input:focus, .form-group select:focus {{ border-color: #0d47a1; box-shadow: 0 0 0 2px rgba(13,71,161,.15); }}
             .row-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }}
-            .btn-save {{ background: #0d47a1; color: white; border: none; padding: 12px; border-radius: 8px; font-weight: 700; font-size: 14px; cursor: pointer; width: 100%; margin-top: 10px; }}
+            .btn-save {{ background: #0d47a1; color: #fff; border: none; height: 38px; border-radius: 6px; font-weight: 700; font-size: 13px; cursor: pointer; width: 100%; margin-top: 6px; }}
             .btn-save:hover {{ background: #0a3880; }}
+
+            /* Test tabs: compact tab strip (red = not saved yet, green = saved) */
+            .result-test-tabs {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }}
+            .result-test-tab {{ min-width: 0; padding: 6px 14px; border: 1px solid #fca5a5; border-radius: 8px; background: #fff1f2; color: #991b1b; font-size: 12.5px; font-weight: 700; cursor: pointer; }}
+            .result-test-tab:before {{ content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; margin-right: 7px; vertical-align: 1px; }}
+            .result-test-tab[data-saved="true"] {{ background: #f0fdf4; border-color: #86efac; color: #166534; }}
+            .result-test-tab[data-saved="true"]:before {{ background: #22c55e; }}
+            .result-test-tab:hover {{ filter: brightness(.97); }}
+            .result-test-tab.active {{ box-shadow: 0 0 0 2px #0d47a1; border-color: #0d47a1; }}
+
+            .result-test-category {{ margin-bottom: 14px !important; }}
+            .result-test-category > h4 {{ background: #eef3fb !important; color: #0d47a1 !important; border-left: 3px solid #0d47a1 !important; border-radius: 6px !important;
+                                         font-size: 13px !important; padding: 8px 12px !important; margin-bottom: 12px !important; }}
+            .result-test-card {{ background: #fff !important; border: 1px solid #dbe4f1 !important; border-radius: 10px !important; padding: 14px 16px !important; box-shadow: none !important; margin-bottom: 10px !important; }}
+            .rt-toolbar {{ border-bottom: 1px solid #e2e8f0 !important; padding-bottom: 10px !important; margin-bottom: 12px !important; flex-wrap: wrap; gap: 8px; }}
+            .rt-toolbar button, .rt-toolbar a {{ height: 32px; padding: 0 12px !important; border-radius: 6px !important; font-size: 12px !important; }}
+            .rt-toolbar button:hover, .rt-toolbar a:hover {{ filter: brightness(1.08); }}
+
+            /* Parameter grid: header strip + comfortable rows */
+            .rt-head {{ padding: 8px 8px !important; margin-bottom: 0 !important; background: #f1f5f9; border-radius: 6px 6px 0 0; border-bottom: 1px solid #e2e8f0 !important; font-size: 11px !important; color: #64748b !important; }}
+            .rt-row {{ padding: 3px 8px !important; border-bottom: 1px solid #eef2f7; }}
+            .rt-row:hover {{ background: #f5f8fe; }}
+            .rt-row > label:first-child {{ color: #1e293b !important; }}
+            .rt-row input.param-input {{ height: 32px; padding: 0 10px !important; border: 1px solid #cbd5e1 !important; border-radius: 6px !important; font-size: 13.5px !important; background: #fff; }}
+            .rt-row input.param-input:focus {{ border-color: #0d47a1 !important; box-shadow: 0 0 0 2px rgba(13,71,161,.15); }}
+            .rt-row input.param-input:disabled {{ background: #f1f5f9 !important; color: #64748b !important; }}
+
+            /* WhatsApp multi-send bar: slimmer */
+            #wa-multi-bar {{ padding: 8px 14px !important; margin-bottom: 12px !important; border-radius: 8px !important; gap: 10px !important; }}
+            #wa-multi-bar button {{ padding: 0 14px !important; height: 34px; font-size: 12.5px !important; border-radius: 6px !important; }}
+            #wa-multi-bar > div {{ font-size: 13px !important; }}
+
+            @media (max-width: 640px) {{
+              body {{ padding: 8px; }}
+              .card-box {{ padding: 14px; }}
+              .result-test-tab {{ flex: 1 1 42%; padding: 7px 8px; }}
+            }}
         </style>
         <script>
             function formatText(fieldId, startTag, endTag) {{
