@@ -5805,7 +5805,9 @@ body { font-family: 'Inter','Segoe UI',Arial,sans-serif; background: #f4f7fb; pa
 .pd-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pd-ref { font-weight: 800; color: var(--primary,#0d47a1); white-space: nowrap; }
 .pd-name { font-weight: 600; }
-.pd-tests { color: var(--text,#12296b); opacity: .85; line-height: 1.45; }
+.pd-tests { color: var(--text,#12296b); line-height: 1.3; }
+.pd-chip { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .2px; line-height: 1.5;
+  color: var(--primary,#0d47a1); background: var(--primary-soft,#e8f1fb); border: 1px solid var(--border,#c9dcf3); white-space: nowrap; }
 .pd-date { white-space: nowrap; }
 .pd-date small { display: block; color: var(--muted,#6b7a99); font-size: 11.5px; }
 .pd-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; }
@@ -6112,7 +6114,7 @@ def patients_dashboard(
 
         test_codes_list = tests_by_patient.get(p_id, [])
         tests_display = (
-            ", ".join(_e(t) for t in test_codes_list)
+            "".join('<span class="pd-chip">' + _e(t) + '</span>' for t in test_codes_list)
             if test_codes_list else '<span class="pd-muted" style="font-style:italic;">No tests</span>'
         )
 
@@ -6200,7 +6202,7 @@ def patients_dashboard(
 
             <form method="get" action="/patients-dashboard" class="pd-filter">
                 <div class="pd-field grow">
-                    <label for="pdSearch">Search Patient (Name, Ref No)</label>
+                    <label for="pdSearch">Search Patient (Name, Ref No, Phone)</label>
                     <input id="pdSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Type name, ref no or phone no...">
                 </div>
                 <div class="pd-field">
@@ -6660,7 +6662,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 /* ---- standard look: soft medical pattern + side panels (wide screens) ---- */
 .reg-wrap {{
     position: relative; display: grid; align-items: start; gap: 20px;
-    grid-template-columns: minmax(0,1fr) minmax(0,640px) minmax(0,1fr);
+    grid-template-columns: minmax(0,880px) minmax(0,290px); justify-content: center;
     padding: 16px 12px; border-radius: 18px;
     background: linear-gradient(135deg, var(--primary-soft,#eaf2fb), transparent 65%);
 }}
@@ -6716,10 +6718,10 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 .test-item .tcode {{ margin-left: auto; font-size: 11.5px; font-weight: 800; color: var(--primary,#0f4c81); background: var(--primary-soft,#eaf2fb); border-radius: 6px; padding: 1px 8px; letter-spacing: .3px; }}
 .test-item .tcode:empty {{ visibility: hidden; padding: 0; width: 0; }}
 .test-item .pk-badge {{ margin-left: 8px; font-size: 11px; font-weight: 700; color: #b45309; white-space: nowrap; }}
-@media (max-width: 1400px) {{
-    .reg-wrap {{ grid-template-columns: minmax(0,640px); justify-content: center; }}
+@media (max-width: 1450px) {{
+    .reg-wrap {{ grid-template-columns: minmax(0,880px); justify-content: center; }}
     .reg-spacer {{ display: none; }}
-    .reg-right {{ order: -1; position: static; max-width: 640px; justify-self: center; }}
+    .reg-right {{ order: -1; position: static; max-width: 880px; justify-self: center; }}
     #pkgList {{ display: flex; flex-wrap: wrap; max-height: 150px; }}
     .pk-card {{ flex: 1 1 200px; }}
 }}
@@ -6745,6 +6747,29 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
         box-shadow: 0 8px 22px rgba(0,0,0,.28);
     }}
 }}
+.form-group {{ margin-bottom: 9px; }}
+.reg-spacer {{ display: none; }}
+.reg-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0 14px; }}
+.reg-grid .span2 {{ grid-column: span 2; }}
+.reg-grid .name-pair {{ display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 8px; }}
+.reg-grid .phone-status-row {{ grid-column: 1 / -1; margin: -4px 0 6px; min-height: 0; }}
+#phoneLookupStatus {{ font-size: 12px; font-weight: 600; color: #0f4c81; }}
+#phoneLookupStatus:empty {{ display: none; }}
+.reg-grid .phone-status-row:has(#phoneLookupStatus:empty) {{ display: none; }}
+.form-group input, .form-group select {{ height: 36px !important; }}
+.test-box {{ display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 8px; align-content: start; max-height: 170px !important; }}
+.test-box .grp-head, .test-box .rs-empty, .test-box .pkg-item {{ grid-column: 1 / -1; }}
+.test-item {{ padding: 3px 8px !important; margin-bottom: 1px !important; }}
+.test-item.hide-it {{ display: none !important; }}
+.form-group .test-item input[type=checkbox] {{ height: 16px !important; width: 16px !important; padding: 0 !important; flex: none; }}
+.sel-box {{ max-height: 110px; }}
+.btn-save {{ padding: 10px; font-size: 15px; }}
+.form-card {{ padding-bottom: 14px; }}
+@media (max-width: 760px) {{
+    .reg-grid {{ grid-template-columns: 1fr; }}
+    .reg-grid .span2 {{ grid-column: auto; }}
+    .test-box {{ grid-template-columns: 1fr; }}
+}}
         </style>
     </head>
     <body>
@@ -6758,64 +6783,55 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
             </h2>
             {success_banner}
             <form id="regForm" action="/add-patient" method="post" onsubmit="return confirmNoTests()">
-                <div class="form-group" style="margin-bottom: 10px;">
-                    <label>Manual Bill No.:</label>
-                    <input type="text" name="manual_bill_no" id="manualBillInput" inputmode="numeric" maxlength="4" pattern="[0-9]{{1,4}}"
-                           placeholder="e.g. 042" style="max-width: 150px;">
-                </div>
-                <div class="form-group" style="margin-bottom: 12px;">
-                    <label>Phone Number: <small style="font-weight:400; color:#64748b;">(enter first - returning patients fill in automatically)</small></label>
-                    <input type="text" name="phone" id="phoneInput" placeholder="0771234567" inputmode="tel" autocomplete="off" autofocus oninput="onPhoneInput()" onblur="onPhoneInput()">
-                    <span id="phoneLookupStatus" style="font-size:12px; color:#0f4c81; display:block; margin-top:3px; min-height:16px;"></span>
-                </div>
-                <div class="form-group row-group">
-                    <div class="col-title">
-                        <label>Title:</label>
-                        <select name="title" id="titleSelect" onchange="autoSelectGender()">
-                            <option value="Mr.">Mr.</option>
-                            <option value="Mrs.">Mrs.</option>
-                            <option value="Ms.">Ms.</option>
-                            <option value="Miss">Miss</option>
-                            <option value="Rev.">Rev.</option>
-                            <option value="Dr.">Dr.</option>
-                            <option value="Master">Master</option>
-                            <option value="Baby">Baby</option>
-                        </select>
+                <div class="reg-grid">
+                    <div class="form-group">
+                        <label>Phone Number:</label>
+                        <input type="text" name="phone" id="phoneInput" placeholder="0771234567" inputmode="tel" autocomplete="off" autofocus oninput="onPhoneInput()" onblur="onPhoneInput()">
                     </div>
-                    <div class="col-name">
-                        <label>Patient Name:</label>
-                        <input type="text" name="name" id="nameInput" required placeholder="Ex: A.B. Perera">
+                    <div class="form-group span2">
+                        <label>Title &amp; Patient Name:</label>
+                        <div class="name-pair">
+                            <select name="title" id="titleSelect" onchange="autoSelectGender()">
+                                <option value="Mr.">Mr.</option>
+                                <option value="Mrs.">Mrs.</option>
+                                <option value="Ms.">Ms.</option>
+                                <option value="Miss">Miss</option>
+                                <option value="Rev.">Rev.</option>
+                                <option value="Dr.">Dr.</option>
+                                <option value="Master">Master</option>
+                                <option value="Baby">Baby</option>
+                            </select>
+                            <input type="text" name="name" id="nameInput" required placeholder="Ex: A.B. Perera">
+                        </div>
                     </div>
-                </div>
-
-                <div class="form-group">
-                    <label>Age (Y / M / D):</label>
-                    <div class="age-row">
-                        <input type="number" name="age_years" id="ageYearsInput" min="0" value="0" placeholder="Years">
-                        <input type="number" name="age_months" id="ageMonthsInput" min="0" max="11" value="0" placeholder="Months">
-                        <input type="number" name="age_days" id="ageDaysInput" min="0" max="30" value="0" placeholder="Days">
+                    <div class="phone-status-row"><span id="phoneLookupStatus"></span></div>
+                    <div class="form-group">
+                        <label>Age (Y / M / D):</label>
+                        <div class="age-row">
+                            <input type="number" name="age_years" id="ageYearsInput" min="0" value="0" placeholder="Years" title="Years">
+                            <input type="number" name="age_months" id="ageMonthsInput" min="0" max="11" value="0" placeholder="Months" title="Months">
+                            <input type="number" name="age_days" id="ageDaysInput" min="0" max="30" value="0" placeholder="Days" title="Days">
+                        </div>
                     </div>
-                </div>
-
-                <div class="form-group row-group">
-                    <div style="flex: 1;">
+                    <div class="form-group">
                         <label>Gender:</label>
                         <select name="gender" id="genderSelect">
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
                         </select>
                     </div>
-                </div>
-
-                <div class="form-group row-group">
-                    <div style="flex: 1;">
+                    <div class="form-group">
+                        <label>Manual Bill No.:</label>
+                        <input type="text" name="manual_bill_no" id="manualBillInput" inputmode="numeric" maxlength="4" pattern="[0-9]{{1,4}}" placeholder="e.g. 042">
+                    </div>
+                    <div class="form-group span2">
                         <label>Referred Doctor:</label>
                         <select name="doctor" id="doctorSelect" required onchange="toggleDoctorManual()">
                             {doctor_options}
                         </select>
                         <input type="text" name="doctor_manual" id="doctorManual" placeholder="Type doctor name" style="display:none; margin-top:6px;">
                     </div>
-                    <div style="flex: 1;">
+                    <div class="form-group">
                         <label>Collecting Center:</label>
                         <select name="collecting_center" id="centerSelect" required>
                             {center_options}
