@@ -8138,7 +8138,9 @@ _OS_CSS = _ADM_CSS + """
 .os-pill.g { background:#dcfce7; color:#166534; }
 .os-pill.x { background:#e5e7eb; color:#475569; }
 .os-sub { font-size:11.5px; color:var(--muted,#64748b); }
-.adm-num { text-align:right; white-space:nowrap; }
+.adm-table th.adm-num, .adm-table td.adm-num { text-align:right; white-space:nowrap; }
+.adm-table th.adm-n, .adm-table td.adm-n { text-align:center; }
+.adm-table td.adm-num, .adm-table th.adm-num { padding-right:14px; }
 .os-wrap { overflow-x:auto; }
 .os-com { width:105px; text-align:right; }
 .os-split { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:14px; align-items:start; }
