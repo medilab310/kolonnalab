@@ -8073,6 +8073,9 @@ def delete_doctor_get(doctor_id: int):
 # ====================================================================
 def _ensure_outsource_tables(cursor):
     cursor.execute("CREATE TABLE IF NOT EXISTS out_labs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, phone TEXT, notes TEXT)")
+    cursor.execute("PRAGMA table_info(out_labs)")
+    if "commission_pct" not in [r[1] for r in cursor.fetchall()]:
+        cursor.execute("ALTER TABLE out_labs ADD COLUMN commission_pct REAL DEFAULT 0")
     # out_price = the amount we pay the out lab; commission = patient_price - out_price
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS outsource_orders (
@@ -8138,6 +8141,16 @@ _OS_CSS = _ADM_CSS + """
 .adm-num { text-align:right; white-space:nowrap; }
 .os-wrap { overflow-x:auto; }
 .os-com { width:105px; text-align:right; }
+.os-split { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:14px; align-items:start; }
+@media (max-width: 900px) { .os-split { grid-template-columns:1fr; } }
+.os-bill { background:var(--card,#fff); border:1px solid var(--border,#e3eaf6); border-radius:12px; padding:14px 16px; position:sticky; top:10px; box-shadow:0 2px 10px rgba(13,71,161,.06); }
+.os-bill h3 { margin:0 0 8px; color:var(--primary,#0d47a1); font-size:15px; font-weight:800; }
+.os-bl { display:flex; justify-content:space-between; gap:10px; padding:5px 0; font-size:13px; border-bottom:1px dashed var(--border,#e3eaf6); }
+.os-bl.big { font-size:15px; font-weight:800; border-bottom:0; padding-top:9px; }
+.os-bl.ok span:last-child { color:#166534; font-weight:800; }
+.os-bl.pay span:last-child { color:#b91c1c; font-weight:800; }
+#osItems { font-size:12.5px; margin-bottom:6px; }
+#osItems div { display:flex; justify-content:space-between; gap:8px; padding:2px 0; }
 .os-bal { font-weight:800; color:var(--primary,#0d47a1); }
 .os-pt { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:13px; }
 .os-pt b { font-size:15px; }
@@ -8435,6 +8448,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             dis = ' disabled title="In use"' if (n_orders.get(lid, 0) or paid.get(lid)) else ""
             lrows += (
                 f'<tr><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required></td>'
+                f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"></td>'
                 f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
                 f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
                 f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>'
@@ -8442,7 +8456,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
                 f'<form id="lu{lid}" method="post" action="/outsource/lab-update/{lid}"></form>'
                 f'<form id="ld{lid}" method="post" action="/outsource/lab-delete/{lid}"></form></div></td></tr>')
         if not lrows:
-            lrows = '<tr><td colspan="4" class="adm-empty">No out labs yet.</td></tr>'
+            lrows = '<tr><td colspan="5" class="adm-empty">No out labs yet.</td></tr>'
 
         body = (
             '<div class="os-cards">'
@@ -8470,10 +8484,11 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             '<div class="adm-card"><h3>Out Labs</h3>'
             '<form action="/outsource/lab-add" method="post" class="adm-add" style="margin-bottom:12px;">'
             '<div><label>Lab Name</label><input type="text" name="name" required placeholder="e.g. Asiri Central Lab"></div>'
+            '<div><label>Our commission %</label><input type="number" step="0.01" min="0" max="100" name="commission_pct" value="0" required></div>'
             '<div><label>Phone</label><input type="text" name="phone"></div>'
             '<div><label>Notes</label><input type="text" name="notes"></div>'
             '<div><button class="adm-btn" type="submit">+ Add Lab</button></div></form>'
-            '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Name</th><th>Phone</th><th>Notes</th><th>Action</th></tr></thead>'
+            '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Name</th><th>Our commission %</th><th>Phone</th><th>Notes</th><th>Action</th></tr></thead>'
             f'<tbody>{lrows}</tbody></table></div></div>')
 
     conn.close()
@@ -8537,34 +8552,53 @@ def outsource_patient(request: Request, pid: int, msg: str = "", err: int = 0):
                      f'<td class="adm-num">{_os_money(comm)}</td><td class="adm-num"><b>{_os_money(o["out_price"])}</b></td><td>{st}</td><td>{act}</td></tr>')
         else:
             can_send = True
-            lc = last.get(tid)
-            pre = f"{lc[1]:.2f}" if lc else ""
-            rows += (f'<tr><td><input type="checkbox" name="test_ids" value="{tid}" class="os-pick" data-t="{tid}"></td>'
+            rows += (f'<tr><td><input type="checkbox" name="test_ids" value="{tid}" class="os-pick" data-name="{esc(t["test_name"])}" data-price="{price:.2f}"></td>'
                      f'<td><b>{esc(t["test_name"])}</b><div class="os-sub">{esc(t.get("specimen") or "")}</div></td>'
                      f'<td class="adm-num">{_os_money(price)}</td><td class="os-sub">Not sent</td>'
-                     f'<td class="adm-num"><input type="number" step="0.01" min="0" max="{price:.2f}" class="os-com" name="commission_{tid}" id="c{tid}" data-price="{price:.2f}" value="{pre}" placeholder="0.00"></td>'
-                     f'<td class="adm-num os-bal" id="b{tid}">-</td><td></td><td></td></tr>')
+                     f'<td class="adm-num os-c">-</td><td class="adm-num os-bal os-b">-</td><td></td><td></td></tr>')
     if not rows:
         rows = '<tr><td colspan="8" class="adm-empty">This patient has no tests.</td></tr>'
 
     lab_default = next((lc[0] for tid, lc in last.items() if tid in {t["test_id"] for t in tests}), 0)
-    lab_opts = "".join(f'<option value="{l["id"]}"{" selected" if l["id"] == lab_default else ""}>{esc(l["name"])}</option>' for l in labs)
-    send_bar = ""
-    if can_send:
-        if labs:
-            send_bar = ('<div class="os-bar"><div><label>Out Lab</label><select name="out_lab_id" required>'
-                        f'<option value="">- Select lab -</option>{lab_opts}</select></div>'
-                        f'<div><label>Sent date</label><input type="date" name="sent_date" value="{_os_today()}"></div>'
-                        '<div><button class="adm-btn" type="submit">Save &amp; mark as sent</button></div></div>')
-        else:
-            send_bar = '<div class="adm-msg err">Add an out lab first (Summary &amp; Payments tab).</div>'
+    lab_opts = "".join(
+        f'<option value="{l["id"]}" data-pct="{float(l.get("commission_pct") or 0):g}"{" selected" if l["id"] == lab_default else ""}>'
+        f'{esc(l["name"])} ({float(l.get("commission_pct") or 0):g}%)</option>' for l in labs)
     cancelled = int(p.get("is_cancelled") or 0)
     if cancelled:
-        send_bar = '<div class="adm-msg err">This bill is cancelled - out-lab entries cannot be added.</div>'
+        bill = '<div class="os-bill"><div class="adm-msg err" style="margin:0;">This bill is cancelled - out-lab entries cannot be added.</div></div>'
+    elif not can_send:
+        bill = '<div class="os-bill"><h3>Out Lab Bill</h3><div class="os-sub">All tests of this patient are already sent out.</div></div>'
+    elif not labs:
+        bill = '<div class="os-bill"><div class="adm-msg err" style="margin:0;">Add an out lab first (Summary &amp; Payments tab).</div></div>'
+    else:
+        bill = (
+            '<div class="os-bill"><h3>Out Lab Bill</h3>'
+            f'<div><label>Out Lab</label><select name="out_lab_id" id="osLab" required style="width:100%;"><option value="" data-pct="0">- Select lab -</option>{lab_opts}</select></div>'
+            f'<div style="margin-top:8px;"><label>Sent date</label><input type="date" name="sent_date" value="{_os_today()}" style="width:100%;"></div>'
+            '<div style="margin:12px 0 4px;font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;color:var(--muted,#64748b);">Selected tests</div>'
+            '<div id="osItems"><span class="os-sub">Tick tests on the left</span></div>'
+            '<div class="os-bl"><span>Total (bill price)</span><span id="osTot">0.00</span></div>'
+            '<div class="os-bl"><span>Commission rate</span><span id="osPct">0%</span></div>'
+            '<div class="os-bl ok"><span>Our commission</span><span id="osCom">0.00</span></div>'
+            '<div class="os-bl big pay"><span>Pay to out lab</span><span id="osPay">0.00</span></div>'
+            '<button class="adm-btn" type="submit" style="width:100%;margin-top:12px;">Save &amp; mark as sent</button></div>')
     js = """<script>
-function osCalc(i){var p=parseFloat(i.dataset.price)||0,c=parseFloat(i.value);var b=document.getElementById('b'+i.id.slice(1));
- if(isNaN(c)){b.textContent='-';return;} if(c>p){b.textContent='Commission > price';b.style.color='#b91c1c';return;} b.style.color='';b.textContent=(p-c).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
-document.querySelectorAll('.os-com').forEach(function(i){i.addEventListener('input',function(){osCalc(i);var ck=document.querySelector('.os-pick[data-t="'+i.id.slice(1)+'"]');if(ck&&i.value!=='')ck.checked=true;});osCalc(i);});
+function osFmt(n){return n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function osCalc(){
+ var sel=document.getElementById('osLab'); if(!sel) return;
+ var pct=parseFloat(sel.options[sel.selectedIndex].dataset.pct)||0, tot=0, com=0, items='';
+ document.querySelectorAll('.os-pick').forEach(function(ck){
+  var tr=ck.closest('tr'), c=tr.querySelector('.os-c'), b=tr.querySelector('.os-b');
+  if(ck.checked){var p=parseFloat(ck.dataset.price)||0, cm=Math.round(p*pct)/100; tot+=p; com+=cm;
+   c.textContent=osFmt(cm); b.textContent=osFmt(p-cm); items+='<div><span>'+ck.dataset.name+'</span><span>'+osFmt(p)+'</span></div>';}
+  else{c.textContent='-'; b.textContent='-';}
+ });
+ document.getElementById('osItems').innerHTML=items||'<span class="os-sub">Tick tests on the left</span>';
+ document.getElementById('osTot').textContent=osFmt(tot); document.getElementById('osPct').textContent=pct+'%';
+ document.getElementById('osCom').textContent=osFmt(com); document.getElementById('osPay').textContent=osFmt(tot-com);
+}
+document.querySelectorAll('.os-pick').forEach(function(c){c.addEventListener('change',osCalc);});
+var _l=document.getElementById('osLab'); if(_l) _l.addEventListener('change',osCalc); osCalc();
 </script>"""
     body = (
         '<div class="adm-card"><div class="os-pt">'
@@ -8572,12 +8606,13 @@ document.querySelectorAll('.os-com').forEach(function(i){i.addEventListener('inp
         f'<span class="os-sub">Registered {esc(str(p.get("created_at") or "")[:16])}</span>'
         f'<a class="adm-btn sm ghost" href="/patient-results/{pid}">Open results page</a>'
         '<a class="adm-btn sm ghost" href="/outsource?tab=patients">&larr; Back to patients</a></div>'
-        '<form method="post" action="/outsource/send/' + str(pid) + '">' + send_bar +
+        '<form method="post" action="/outsource/send/' + str(pid) + '"><div class="os-split"><div>'
         '<div class="os-wrap"><table class="adm-table"><thead><tr><th style="width:30px;"></th><th>Test</th>'
         '<th class="adm-num">Bill price</th><th>Out lab</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th><th>Status</th><th></th></tr></thead>'
-        f'<tbody>{rows}</tbody></table></div></form>'
-        '<p class="os-sub" style="margin-top:8px;">Tick the tests that go out, type YOUR commission for each one - the balance for the out lab is calculated automatically. '
-        'Only the commission is added to your sales.</p></div>' + js)
+        f'<tbody>{rows}</tbody></table></div>'
+        '<p class="os-sub" style="margin-top:8px;">Tick the tests that go out and choose the lab. Our commission is worked out from the lab\'s commission %, '
+        'the rest is what we pay the out lab. Only the commission is added to your sales.</p></div>'
+        + bill + '</div></form></div>' + js)
     return _os_shell(body, msg, bool(err), tab="patients", counts=counts)
 
 
@@ -8605,10 +8640,12 @@ async def outsource_send(request: Request, pid: int):
     if not prow or prow[0]:
         conn.close()
         return _os_back("", "Patient not found or bill cancelled.", True, back)
-    cursor.execute("SELECT 1 FROM out_labs WHERE id = ?", (lab_id,))
-    if not cursor.fetchone():
+    cursor.execute("SELECT COALESCE(commission_pct, 0) FROM out_labs WHERE id = ?", (lab_id,))
+    lrow = cursor.fetchone()
+    if not lrow:
         conn.close()
         return _os_back("", "Lab not found.", True, back)
+    pct = min(100.0, max(0.0, float(lrow[0] or 0)))
     cursor.execute(
         "SELECT pat.test_id, MIN(COALESCE(pat.price_override, t.price, 0)) FROM patient_assigned_tests pat "
         "JOIN tests t ON t.id = pat.test_id WHERE pat.patient_id = ? GROUP BY pat.test_id", (pid,))
@@ -8619,11 +8656,7 @@ async def outsource_send(request: Request, pid: int):
         if tid not in prices:
             continue
         price = prices[tid]
-        raw = str(form.get(f"commission_{tid}") or "").strip()
-        comm = _os_float(raw)
-        if comm > price:
-            conn.close()
-            return _os_back("", "Commission cannot be more than the test price.", True, back)
+        comm = round(price * pct / 100.0, 2)
         cursor.execute("SELECT status FROM outsource_orders WHERE patient_id = ? AND test_id = ?", (pid, tid))
         ex = cursor.fetchone()
         if ex and ex[0] in ("Sent", "Received"):
@@ -8695,7 +8728,7 @@ def outsource_unreceive(request: Request, oid: int):
 
 # --------------------------------------------------------------- labs
 @app.post("/outsource/lab-add")
-def outsource_lab_add(request: Request, name: str = Form(""), phone: str = Form(""), notes: str = Form("")):
+def outsource_lab_add(request: Request, name: str = Form(""), phone: str = Form(""), notes: str = Form(""), commission_pct: str = Form("0")):
     denied = _os_denied(request)
     if denied:
         return denied
@@ -8709,14 +8742,15 @@ def outsource_lab_add(request: Request, name: str = Form(""), phone: str = Form(
     if cursor.fetchone():
         conn.close()
         return _os_back("summary", "That lab already exists.", True)
-    cursor.execute("INSERT INTO out_labs (name, phone, notes) VALUES (?, ?, ?)", (name, _adm_clean(phone), _adm_clean(notes)))
+    cursor.execute("INSERT INTO out_labs (name, phone, notes, commission_pct) VALUES (?, ?, ?, ?)",
+                   (name, _adm_clean(phone), _adm_clean(notes), min(100.0, _os_float(commission_pct))))
     conn.commit()
     conn.close()
     return _os_back("summary", "Out lab added.")
 
 
 @app.post("/outsource/lab-update/{lab_id}")
-def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), phone: str = Form(""), notes: str = Form("")):
+def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), phone: str = Form(""), notes: str = Form(""), commission_pct: str = Form("0")):
     denied = _os_denied(request)
     if denied:
         return denied
@@ -8729,10 +8763,11 @@ def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), ph
     if cursor.fetchone():
         conn.close()
         return _os_back("summary", "Another lab already uses that name.", True)
-    cursor.execute("UPDATE out_labs SET name = ?, phone = ?, notes = ? WHERE id = ?", (name, _adm_clean(phone), _adm_clean(notes), lab_id))
+    cursor.execute("UPDATE out_labs SET name = ?, phone = ?, notes = ?, commission_pct = ? WHERE id = ?",
+                   (name, _adm_clean(phone), _adm_clean(notes), min(100.0, _os_float(commission_pct)), lab_id))
     conn.commit()
     conn.close()
-    return _os_back("summary", "Out lab updated.")
+    return _os_back("summary", "Out lab updated. New sends use the new %; tests already sent keep their amounts.")
 
 
 @app.post("/outsource/lab-delete/{lab_id}")
