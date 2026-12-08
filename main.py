@@ -8076,6 +8076,9 @@ def _ensure_outsource_tables(cursor):
     cursor.execute("PRAGMA table_info(out_labs)")
     if "commission_pct" not in [r[1] for r in cursor.fetchall()]:
         cursor.execute("ALTER TABLE out_labs ADD COLUMN commission_pct REAL DEFAULT 0")
+    cursor.execute("PRAGMA table_info(out_labs)")
+    if "active" not in [r[1] for r in cursor.fetchall()]:
+        cursor.execute("ALTER TABLE out_labs ADD COLUMN active INTEGER DEFAULT 1")
     # out_price = the amount we pay the out lab; commission = patient_price - out_price
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS outsource_orders (
@@ -8295,6 +8298,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
     labs = _os_labs(cursor)
     lab_opts = "".join(f'<option value="{l["id"]}"{" selected" if l["id"] == lab else ""}>{esc(l["name"])}</option>' for l in labs)
     counts = _os_counts(cursor)
+    act_opts = "".join(f'<option value="{l["id"]}">{esc(l["name"])}</option>' for l in labs if l.get("active") is None or int(l.get("active")) != 0)
 
     def filter_bar(tabkey, with_only=False):
         chk = f'<div><label>&nbsp;</label><label style="text-transform:none;font-size:13px;"><input type="checkbox" name="only" value="1"{" checked" if only else ""}> Only patients with out tests</label></div>' if with_only else ""
@@ -8395,14 +8399,19 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
         for l in labs:
             lid = l["id"]
             used = (n_orders.get(lid, 0) or 0) + (n_pay.get(lid, 0) or 0)
-            dis = ' disabled title="Has tests or payments recorded"' if used else ""
+            dis = ' disabled title="Has tests or payments recorded - use Deactivate instead"' if used else ""
+            is_act = l.get("active") is None or int(l.get("active")) != 0
+            tog = (f'<button class="adm-btn sm ghost" form="la{lid}">{"Deactivate" if is_act else "Activate"}</button>'
+                   f'<form id="la{lid}" method="post" action="/outsource/lab-active/{lid}"></form>')
+            row_style = "" if is_act else ' style="opacity:.6"'
+            inact_note = "" if is_act else '<div class="os-sub">Inactive - hidden when sending new tests</div>'
             lrows += (
-                f'<tr><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required></td>'
+                f'<tr{row_style}><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required>{inact_note}</td>'
                 f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"></td>'
                 f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
                 f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
                 f'<td class="adm-n">{n_orders.get(lid, 0)}</td>'
-                f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>'
+                f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>{tog}'
                 f'<button class="adm-btn sm del" form="ld{lid}"{dis} onclick="return confirm(\'Delete this out lab?\')">Delete</button>'
                 f'<form id="lu{lid}" method="post" action="/outsource/lab-update/{lid}"></form>'
                 f'<form id="ld{lid}" method="post" action="/outsource/lab-delete/{lid}"></form></div></td></tr>')
@@ -8419,7 +8428,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             '<div class="adm-card"><h3>Out Labs</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
             '<th>Name</th><th>Our commission %</th><th>Phone</th><th>Notes</th><th style="text-align:center;">Tests sent</th><th>Action</th></tr></thead>'
             f'<tbody>{lrows}</tbody></table></div>'
-            '<p class="os-sub" style="margin-top:8px;">Edit a row and press Save. A lab that already has tests or payments cannot be deleted. '
+            '<p class="os-sub" style="margin-top:8px;">Edit a row and press Save. A lab that already has tests or payments cannot be deleted (its history and balance must stay correct) - press Deactivate to hide it from new sends instead. '
             'Changing the % only affects tests sent from now on.</p></div>')
 
     # ------------------------------------------------------------ SUMMARY
@@ -8570,7 +8579,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             '<th>Test</th><th>Out Lab</th><th style="text-align:center;">Count</th><th class="adm-num">Billed</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th></tr></thead>'
             f'<tbody>{trows}</tbody></table></div></div>'
             '<div class="adm-card"><h3>Record a payment to an out lab</h3><form action="/outsource/pay" method="post" class="adm-add">'
-            f'<div><label>Out Lab</label><select name="out_lab_id" required><option value="">- Select -</option>{lab_opts}</select></div>'
+            f'<div><label>Out Lab</label><select name="out_lab_id" required><option value="">- Select -</option>{act_opts}</select></div>'
             '<div><label>Amount</label><input type="number" step="0.01" min="0.01" name="amount" required></div>'
             f'<div><label>Date</label><input type="date" name="paid_at" value="{_os_today()}"></div>'
             '<div><label>Note</label><input type="text" name="note" placeholder="Cash / bank ref..."></div>'
@@ -8651,6 +8660,7 @@ def outsource_patient(request: Request, pid: int, msg: str = "", err: int = 0):
         rows = '<tr><td colspan="8" class="adm-empty">This patient has no tests.</td></tr>'
 
     lab_default = next((lc[0] for tid, lc in last.items() if tid in {t["test_id"] for t in tests}), 0)
+    labs = [l for l in labs if l.get("active") is None or int(l.get("active")) != 0]
     lab_opts = "".join(
         f'<option value="{l["id"]}" data-pct="{float(l.get("commission_pct") or 0):g}"{" selected" if l["id"] == lab_default else ""}>'
         f'{esc(l["name"])} ({float(l.get("commission_pct") or 0):g}%)</option>' for l in labs)
@@ -8731,7 +8741,7 @@ async def outsource_send(request: Request, pid: int):
     if not prow or prow[0]:
         conn.close()
         return _os_back("", "Patient not found or bill cancelled.", True, back)
-    cursor.execute("SELECT COALESCE(commission_pct, 0) FROM out_labs WHERE id = ?", (lab_id,))
+    cursor.execute("SELECT COALESCE(commission_pct, 0) FROM out_labs WHERE id = ? AND COALESCE(active, 1) != 0", (lab_id,))
     lrow = cursor.fetchone()
     if not lrow:
         conn.close()
@@ -8859,6 +8869,19 @@ def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), ph
     conn.commit()
     conn.close()
     return _os_back("labs", "Out lab updated. New sends use the new %; tests already sent keep their amounts.")
+
+
+@app.post("/outsource/lab-active/{lab_id}")
+def outsource_lab_active(request: Request, lab_id: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE out_labs SET active = CASE WHEN COALESCE(active, 1) = 0 THEN 1 ELSE 0 END WHERE id = ?", (lab_id,))
+    conn.commit()
+    conn.close()
+    return _os_back("labs", "Lab status changed.")
 
 
 @app.post("/outsource/lab-delete/{lab_id}")
