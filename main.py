@@ -2071,12 +2071,12 @@ def login_page(error: str = ""):
         <div class="field">
           <label for="u">Username</label>
           <div class="input-wrap"><svg class="sv ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
-            <input type="text" id="u" name="username" required placeholder="Enter username" autocomplete="username" autofocus></div>
+            <input type="text" id="u" name="username" required placeholder="Enter username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="text" autofocus></div>
         </div>
         <div class="field">
           <label for="p">Password</label>
           <div class="input-wrap"><svg class="sv ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            <input type="password" id="p" name="password" required placeholder="Enter password" autocomplete="current-password">
+            <input type="password" id="p" name="password" required placeholder="Enter password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
             <button type="button" class="eye" id="eye" aria-label="Show or hide password"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
           <div class="caps" id="caps"><svg class="sv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></svg> Caps Lock is on</div>
         </div>
@@ -2119,8 +2119,12 @@ async def login_post(request: Request):
 
     # Additive login rate limiting: block (client_ip, username) after 5
     # failures within a 15-minute window.
-    client_ip = request.client.host if request.client else "unknown"
-    rl_key = (client_ip, username)
+    # Behind Vercel's proxy request.client.host can be a shared proxy address, so
+    # use the forwarded client IP; otherwise one customer's typos could lock out
+    # every device on the same connection.
+    _fwd = (request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip") or "").split(",")[0].strip()
+    client_ip = _fwd or (request.client.host if request.client else "unknown")
+    rl_key = (client_ip, username.lower())
     with _FAILED_LOGINS_LOCK:
         _rl_entry = FAILED_LOGINS.get(rl_key)
         if _rl_entry is not None:
@@ -2148,8 +2152,18 @@ async def login_post(request: Request):
         # Fetch by username ONLY, then verify the password in Python. The
         # old query compared the password directly in SQL, which only works
         # for plaintext storage and cannot support salted hashes.
-        cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
+        # Exact match wins; otherwise match ignoring upper/lower case, because phone
+        # keyboards (e.g. Samsung) auto-capitalise the first letter of the username.
+        cursor.execute(
+            "SELECT * FROM users WHERE LOWER(username) = LOWER(?) ORDER BY (username = ?) DESC LIMIT 1",
+            (username, username),
+        )
         user = cursor.fetchone()
+        if user:
+            try:
+                username = (user["username"] or username).strip()
+            except Exception:
+                pass
 
         stored_password = ""
         if user:
