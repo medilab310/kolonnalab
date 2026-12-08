@@ -7625,8 +7625,59 @@ def delete_package(package_id: int, request: Request):
 from fastapi import Form
 
 # --- DOCTORS MANAGEMENT ---
+# -------------------------------------------------------------
+# Manage Doctors / Collecting Centers (standard compact layout)
+# patients.doctor stores the doctor CODE and reports/commission join on it,
+# so a doctor that patients still use can no longer be deleted (it used to
+# silently blank the "Referred By" name on their reports).
+# -------------------------------------------------------------
+_ADM_CSS = """
+.adm { max-width: 1100px; }
+.adm-msg { background:#e8f5e9; color:#166534; border:1px solid #bbf7d0; padding:8px 12px; border-radius:8px; margin-bottom:12px; font-weight:600; font-size:13px; }
+.adm-msg.err { background:#fef2f2; color:#b91c1c; border-color:#fecaca; }
+.adm-card { background: var(--card,#fff); border:1px solid var(--border,#e3eaf6); border-radius:12px; padding:14px 16px; box-shadow:0 2px 10px rgba(13,71,161,.06); margin-bottom:14px; color: var(--text,#1e293b); }
+.adm-card h3 { margin:0 0 10px; color: var(--primary,#0d47a1); font-size:15px; font-weight:800; }
+.adm-add { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px,1fr)); gap:10px 12px; align-items:end; }
+.adm label { display:block; font-size:11.5px; font-weight:800; text-transform:uppercase; letter-spacing:.3px; margin-bottom:3px; color: var(--text,#334155); }
+.adm input[type=text], .adm input[type=number] { height:34px; padding:4px 9px; border:1px solid var(--border,#cbd5e1); border-radius:8px; font-size:13px; width:100%; box-sizing:border-box; background: var(--card,#fff); color: var(--text,#1e293b); font-family:inherit; outline:none; }
+.adm input:focus { border-color: var(--primary,#0d47a1); box-shadow:0 0 0 3px var(--primary-soft,rgba(13,71,161,.15)); }
+.adm-btn { height:34px; padding:0 16px; border:0; border-radius:8px; background: var(--primary,#0d47a1); color:#fff; font-weight:800; font-size:13px; cursor:pointer; font-family:inherit; }
+.adm-btn:hover { filter:brightness(1.1); }
+.adm-btn.sm { height:30px; padding:0 12px; font-size:12px; }
+.adm-btn.del { background:#fff; color:#b91c1c; border:1px solid #fecaca; }
+.adm-btn.del[disabled] { opacity:.45; cursor:not-allowed; }
+.adm-table { width:100%; border-collapse:collapse; font-size:13px; }
+.adm-table th { background: var(--primary,#0d47a1); color:#fff; text-align:left; padding:8px 8px; font-size:12px; font-weight:700; }
+.adm-table td { padding:6px 8px; border-bottom:1px solid var(--border,#eef2f8); vertical-align:middle; }
+.adm-table tr:nth-child(even) td { background: var(--primary-soft,rgba(13,71,161,.03)); }
+.adm-table td input[type=text], .adm-table td input[type=number] { height:30px; }
+.adm-code { font-weight:800; color: var(--primary,#0d47a1); white-space:nowrap; }
+.adm-n { text-align:center; font-weight:700; }
+.adm-act { display:flex; gap:6px; align-items:center; margin:0; }
+.adm-empty { text-align:center; color: var(--muted,#64748b); padding:14px; }
+@media (max-width: 760px) { .adm-table { display:block; overflow-x:auto; } }
+"""
+
+
+def _adm_page(title: str, body: str, msg: str = "", err: bool = False) -> HTMLResponse:
+    banner = f'<div class="adm-msg{" err" if err else ""}">{html.escape(msg)}</div>' if msg else ""
+    return HTMLResponse(
+        '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>' + html.escape(title) + '</title>'
+        '<style>' + _ADM_CSS + '</style></head><body><div class="adm">'
+        '<a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>'
+        '<h2>' + html.escape(title) + '</h2>' + banner + body + '</div></body></html>')
+
+
+def _adm_back(path: str, msg: str, err: bool = False):
+    return RedirectResponse(url=f"{path}?msg=" + quote(msg) + ("&err=1" if err else ""), status_code=303)
+
+
+def _adm_clean(v) -> str:
+    return " ".join(str(v or "").split())
+
+
 @app.get("/manage-doctors", response_class=HTMLResponse)
-def manage_doctors(request: Request):
+def manage_doctors(request: Request, msg: str = "", err: int = 0):
     current_user = get_current_user(request)
     if not user_has_access(current_user, "manage_doctors"):
         return render_locked_page("Manage Doctors")
@@ -7634,108 +7685,94 @@ def manage_doctors(request: Request):
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM doctors ORDER BY name")
-    doctors = cursor.fetchall()
+    doctors = [dict(d) for d in cursor.fetchall()]
+    cursor.execute("SELECT doctor, COUNT(*) FROM patients WHERE doctor IS NOT NULL AND doctor != '' GROUP BY doctor")
+    used = {str(r[0]): r[1] for r in cursor.fetchall()}
     conn.close()
 
-    rows = "".join([f"""
-        <tr>
-            <td>{d['code']}</td>
-            <td>{d['name']}</td>
-            <td>{d['specialization'] or '-'}</td>
-            <td>{d['phone'] or '-'}</td>
-            <td>
-                <form action="/update-doctor-commission/{d['id']}" method="post" style="display:flex; gap:4px; align-items:center;">
-                    <input type="number" name="commission_rate" step="0.1" min="0" max="100" value="{d['commission_rate'] if 'commission_rate' in d.keys() and d['commission_rate'] is not None else 0}" style="width:60px; padding:4px; border:1px solid #cbd5e1; border-radius:4px; font-size:12px;">
-                    <span style="font-size:12px;">%</span>
-                    <button type="submit" style="background:#0f4c81; color:white; border:none; padding:4px 8px; border-radius:4px; font-size:11px; cursor:pointer;">Save</button>
-                </form>
-            </td>
-            <td style="text-align:center;">
-                <a href="/delete-doctor/{d['id']}" onclick="return confirm('Delete this doctor? Existing patient records/reports that already reference this doctor by name are not affected.');"
-                   style="color:#e53e3e; text-decoration:none; font-weight:700; font-size:12px; background:rgba(229,62,62,0.1); padding:5px 10px; border-radius:5px;">
-                    <i class="fa-solid fa-trash"></i> Delete
-                </a>
-            </td>
-        </tr>
-    """ for d in doctors])
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    rows = ""
+    for d in doctors:
+        did = int(d["id"])
+        n = used.get(str(d.get("code")), 0)
+        rate = d.get("commission_rate")
+        rate = 0 if rate is None else rate
+        del_btn = (
+            f'<button class="adm-btn sm del" form="del{did}" onclick="return confirm(\'Delete this doctor?\')">Delete</button>' if n == 0 else
+            f'<button class="adm-btn sm del" type="button" disabled title="Used by {n} patient(s) - cannot delete">Delete</button>')
+        rows += (
+            '<tr>'
+            f'<td class="adm-code">{esc(d.get("code"))}</td>'
+            f'<td><input type="text" name="name" form="upd{did}" value="{esc(d.get("name"))}" required></td>'
+            f'<td><input type="text" name="specialization" form="upd{did}" value="{esc(d.get("specialization"))}"></td>'
+            f'<td><input type="text" name="phone" form="upd{did}" value="{esc(d.get("phone"))}"></td>'
+            f'<td><input type="number" name="commission_rate" form="upd{did}" step="0.1" min="0" max="100" value="{esc(rate)}" style="width:80px;"></td>'
+            f'<td class="adm-n" title="Patients referred by this doctor">{n}</td>'
+            '<td><div class="adm-act">'
+            f'<button class="adm-btn sm" form="upd{did}">Save</button>{del_btn}'
+            f'<form id="upd{did}" method="post" action="/update-doctor/{did}"></form>'
+            f'<form id="del{did}" method="post" action="/delete-doctor/{did}"></form>'
+            '</div></td></tr>')
+    if not rows:
+        rows = '<tr><td colspan="7" class="adm-empty">No doctors added yet.</td></tr>'
 
-    return f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Manage Doctors</title>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 20px; }}
-            .container {{ max-width: 700px; margin: auto; background: white; padding: 25px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }}
-            .form-group {{ margin-bottom: 12px; }}
-            .form-group label {{ display: block; font-weight: bold; margin-bottom: 5px; font-size: 13px; }}
-            .form-group input {{ width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 5px; box-sizing: border-box; }}
-            .btn {{ background: #0f4c81; color: white; border: none; padding: 10px; width: 100%; border-radius: 5px; font-weight: bold; cursor: pointer; }}
-            table {{ width: 100%; border-collapse: collapse; margin-top: 20px; }}
-            th, td {{ border: 1px solid #cbd5e1; padding: 8px; text-align: left; font-size: 13px; }}
-            th {{ background: #0f4c81; color: white; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
-            <h2 style="color: #0f4c81; margin-top: 0;">Manage Doctors</h2>
-            
-            <form action="/add-doctor" method="post">
-                <div class="form-group">
-                    <label>Doctor Code (e.g., DOC001):</label>
-                    <input type="text" name="code" required placeholder="Enter unique code">
-                </div>
-                <div class="form-group">
-                    <label>Doctor Name:</label>
-                    <input type="text" name="name" required placeholder="Dr. Perera">
-                </div>
-                <div class="form-group">
-                    <label>Specialization:</label>
-                    <input type="text" name="specialization" placeholder="Cardiologist / MBBS">
-                </div>
-                <div class="form-group">
-                    <label>Phone Number:</label>
-                    <input type="text" name="phone" placeholder="0771234567">
-                </div>
-                <div class="form-group">
-                    <label>Commission Rate (%):</label>
-                    <input type="number" name="commission_rate" step="0.1" min="0" max="100" value="0" placeholder="e.g. 10">
-                </div>
-                <button type="submit" class="btn">Add Doctor</button>
-            </form>
+    body = (
+        '<div class="adm-card"><h3>Add Doctor</h3>'
+        '<form action="/add-doctor" method="post" class="adm-add">'
+        '<div><label>Code</label><input type="text" name="code" required placeholder="DOC001" maxlength="20"></div>'
+        '<div><label>Doctor Name</label><input type="text" name="name" required placeholder="Dr. Perera"></div>'
+        '<div><label>Specialization</label><input type="text" name="specialization" placeholder="Cardiologist / MBBS"></div>'
+        '<div><label>Phone</label><input type="text" name="phone" placeholder="0771234567"></div>'
+        '<div><label>Commission %</label><input type="number" name="commission_rate" step="0.1" min="0" max="100" value="0"></div>'
+        '<div><button type="submit" class="adm-btn">+ Add Doctor</button></div>'
+        '</form></div>'
+        '<div class="adm-card"><h3>Existing Doctors</h3>'
+        '<table class="adm-table"><thead><tr><th>Code</th><th>Name</th><th>Specialization</th><th>Phone</th><th>Commission %</th><th style="text-align:center;">Patients</th><th>Action</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table>'
+        '<p style="margin:10px 0 0; font-size:12px; color:var(--muted,#64748b);">The code cannot be changed (patients and reports refer to it). A doctor with patients cannot be deleted - edit the name instead.</p></div>')
+    return _adm_page("Manage Doctors", body, msg, bool(err))
 
-            <h3 style="margin-top: 25px; color: #333;">Existing Doctors</h3>
-            <table>
-                <tr>
-                    <th>Code</th>
-                    <th>Name</th>
-                    <th>Specialization</th>
-                    <th>Phone</th>
-                    <th>Commission %</th>
-                    <th style="text-align:center;">Action</th>
-                </tr>
-                {rows if rows else '<tr><td colspan="6" style="text-align:center;">No doctors added yet.</td></tr>'}
-            </table>
-        </div>
-    </body>
-    </html>
-    """
 
 @app.post("/add-doctor")
-def add_doctor(code: str = Form(...), name: str = Form(...), specialization: str = Form(None), phone: str = Form(None), commission_rate: float = Form(0.0)):
+def add_doctor(request: Request, code: str = Form(...), name: str = Form(...), specialization: str = Form(None), phone: str = Form(None), commission_rate: float = Form(0.0)):
+    if not user_has_access(get_current_user(request), "manage_doctors"):
+        return render_locked_page("Manage Doctors")
+    code, name = _adm_clean(code), _adm_clean(name)
+    if not code or not name:
+        return _adm_back("/manage-doctors", "Code and name are required.", True)
+    commission_rate = max(0.0, min(100.0, commission_rate))
     conn = get_db_connection()
     cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM doctors WHERE LOWER(code) = LOWER(?)", (code,))
+    if cursor.fetchone():
+        conn.close()
+        return _adm_back("/manage-doctors", f"Code '{code}' already exists - use a different code.", True)
     try:
-        cursor.execute("INSERT INTO doctors (code, name, specialization, phone, commission_rate) VALUES (?, ?, ?, ?, ?)", 
-                       (code, name, specialization, phone, commission_rate))
+        cursor.execute("INSERT INTO doctors (code, name, specialization, phone, commission_rate) VALUES (?, ?, ?, ?, ?)",
+                       (code, name, _adm_clean(specialization), _adm_clean(phone), commission_rate))
         conn.commit()
     except sqlite3.IntegrityError:
-        pass # Code එක කලින් තිබුණොත් ignore කරයි
+        conn.close()
+        return _adm_back("/manage-doctors", f"Code '{code}' already exists - use a different code.", True)
     conn.close()
-    return RedirectResponse(url="/manage-doctors", status_code=303)
+    return _adm_back("/manage-doctors", f"Doctor added: {name}")
+
+
+@app.post("/update-doctor/{doctor_id}")
+def update_doctor(doctor_id: int, request: Request, name: str = Form(...), specialization: str = Form(""), phone: str = Form(""), commission_rate: float = Form(0.0)):
+    if not user_has_access(get_current_user(request), "manage_doctors"):
+        return render_locked_page("Manage Doctors")
+    name = _adm_clean(name)
+    if not name:
+        return _adm_back("/manage-doctors", "Name is required.", True)
+    commission_rate = max(0.0, min(100.0, commission_rate))
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE doctors SET name = ?, specialization = ?, phone = ?, commission_rate = ? WHERE id = ?",
+                   (name, _adm_clean(specialization), _adm_clean(phone), commission_rate, doctor_id))
+    conn.commit()
+    conn.close()
+    return _adm_back("/manage-doctors", f"Saved: {name}")
 
 
 @app.post("/update-doctor-commission/{doctor_id}")
@@ -7753,27 +7790,37 @@ def update_doctor_commission(doctor_id: int, request: Request, commission_rate: 
     return RedirectResponse(url="/manage-doctors", status_code=303)
 
 
-@app.get("/delete-doctor/{doctor_id}")
+@app.post("/delete-doctor/{doctor_id}")
 def delete_doctor(doctor_id: int, request: Request):
-    current_user = get_current_user(request)
-    if not user_has_access(current_user, "manage_doctors"):
+    if not user_has_access(get_current_user(request), "manage_doctors"):
         return render_locked_page("Manage Doctors")
-
-    # Safe delete: patients.doctor stores the doctor's NAME as plain text
-    # (not a foreign key to doctors.id), so removing a doctor from this
-    # list only affects future selection - it cannot alter or break any
-    # existing patient record or previously generated report, since those
-    # already have the doctor's name saved directly on them.
     conn = get_db_connection()
     cursor = conn.cursor()
+    cursor.execute("SELECT code, name FROM doctors WHERE id = ?", (doctor_id,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return _adm_back("/manage-doctors", "Doctor not found.", True)
+    cursor.execute("SELECT COUNT(*) FROM patients WHERE doctor = ?", (row[0],))
+    n = cursor.fetchone()[0]
+    if n:
+        conn.close()
+        return _adm_back("/manage-doctors", f"Cannot delete {row[1]}: {n} patient(s) are referred by this doctor. Edit the name instead.", True)
     cursor.execute("DELETE FROM doctors WHERE id = ?", (doctor_id,))
     conn.commit()
     conn.close()
+    return _adm_back("/manage-doctors", f"Deleted: {row[1]}")
+
+
+@app.get("/delete-doctor/{doctor_id}")
+def delete_doctor_get(doctor_id: int):
+    # Deleting through a plain link is no longer allowed (it can be triggered by accident).
     return RedirectResponse(url="/manage-doctors", status_code=303)
+
 
 # --- COLLECTING CENTERS MANAGEMENT ---
 @app.get("/manage-centers", response_class=HTMLResponse)
-def manage_centers(request: Request):
+def manage_centers(request: Request, msg: str = "", err: int = 0):
     current_user = get_current_user(request)
     if not user_has_access(current_user, "manage_centers"):
         return render_locked_page("Manage Centers")
@@ -7781,106 +7828,95 @@ def manage_centers(request: Request):
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM collecting_centers ORDER BY center_name")
-    centers = cursor.fetchall()
+    centers = [dict(c) for c in cursor.fetchall()]
+    cursor.execute("SELECT COALESCE(NULLIF(collecting_center, ''), center), COUNT(*) FROM patients GROUP BY 1")
+    used = {str(r[0]).strip().lower(): r[1] for r in cursor.fetchall() if r[0]}
     conn.close()
 
-    rows = "".join([f"""
-        <tr>
-            <td>{c['center_name']}</td>
-            <td>{c['location'] or '-'}</td>
-            <td>{c['phone'] or '-'}</td>
-            <td style="text-align:center;">
-                <a href="/delete-center/{c['id']}" onclick="return confirm('Delete this collecting center? Existing patient records/reports that already reference this center by name are not affected.');"
-                   style="color:#e53e3e; text-decoration:none; font-weight:700; font-size:12px; background:rgba(229,62,62,0.1); padding:5px 10px; border-radius:5px;">
-                    <i class="fa-solid fa-trash"></i> Delete
-                </a>
-            </td>
-        </tr>
-    """ for c in centers])
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    rows = ""
+    for c in centers:
+        cid = int(c["id"])
+        n = used.get(str(c.get("center_name") or "").strip().lower(), 0)
+        rows += (
+            '<tr>'
+            f'<td class="adm-code">{esc(c.get("center_name"))}</td>'
+            f'<td><input type="text" name="location" form="upd{cid}" value="{esc(c.get("location"))}"></td>'
+            f'<td><input type="text" name="phone" form="upd{cid}" value="{esc(c.get("phone"))}"></td>'
+            f'<td class="adm-n" title="Patients registered at this center">{n}</td>'
+            '<td><div class="adm-act">'
+            f'<button class="adm-btn sm" form="upd{cid}">Save</button>'
+            f'<button class="adm-btn sm del" form="del{cid}" onclick="return confirm(\'Delete this collecting center? Existing patients keep the center name.\')">Delete</button>'
+            f'<form id="upd{cid}" method="post" action="/update-center/{cid}"></form>'
+            f'<form id="del{cid}" method="post" action="/delete-center/{cid}"></form>'
+            '</div></td></tr>')
+    if not rows:
+        rows = '<tr><td colspan="5" class="adm-empty">No collecting centers added yet.</td></tr>'
 
-    return f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Manage Collecting Centers</title>
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-        <style>
-            body {{ font-family: Arial, sans-serif; background: #f4f7fb; padding: 20px; }}
-            .container {{ max-width: 700px; margin: auto; background: white; padding: 25px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }}
-            .form-group {{ margin-bottom: 12px; }}
-            .form-group label {{ display: block; font-weight: bold; margin-bottom: 5px; font-size: 13px; }}
-            .form-group input {{ width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 5px; box-sizing: border-box; }}
-            .btn {{ background: #27ae60; color: white; border: none; padding: 10px; width: 100%; border-radius: 5px; font-weight: bold; cursor: pointer; }}
-            table {{ width: 100%; border-collapse: collapse; margin-top: 20px; }}
-            th, td {{ border: 1px solid #cbd5e1; padding: 8px; text-align: left; font-size: 13px; }}
-            th {{ background: #27ae60; color: white; }}
-            .back-link {{ display: inline-block; margin-bottom: 15px; color: #0f4c81; text-decoration: none; font-weight: bold; }}
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
-            <h2 style="color: #27ae60; margin-top: 0;">Manage Collecting Centers</h2>
-            
-            <form action="/add-center" method="post">
-                <div class="form-group">
-                    <label>Center Name:</label>
-                    <input type="text" name="center_name" required placeholder="Main Branch / City Lab Negombo">
-                </div>
-                <div class="form-group">
-                    <label>Location / Address:</label>
-                    <input type="text" name="location" placeholder="Town Hall, Colombo">
-                </div>
-                <div class="form-group">
-                    <label>Phone Number:</label>
-                    <input type="text" name="phone" placeholder="0312233445">
-                </div>
-                <button type="submit" class="btn">Add Collecting Center</button>
-            </form>
+    body = (
+        '<div class="adm-card"><h3>Add Collecting Center</h3>'
+        '<form action="/add-center" method="post" class="adm-add">'
+        '<div><label>Center Name</label><input type="text" name="center_name" required placeholder="Main Branch / City Lab Negombo"></div>'
+        '<div><label>Location / Address</label><input type="text" name="location" placeholder="Town Hall, Colombo"></div>'
+        '<div><label>Phone</label><input type="text" name="phone" placeholder="0312233445"></div>'
+        '<div><button type="submit" class="adm-btn">+ Add Center</button></div>'
+        '</form></div>'
+        '<div class="adm-card"><h3>Existing Centers</h3>'
+        '<table class="adm-table"><thead><tr><th>Center Name</th><th>Location</th><th>Phone</th><th style="text-align:center;">Patients</th><th>Action</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table>'
+        '<p style="margin:10px 0 0; font-size:12px; color:var(--muted,#64748b);">The center name cannot be changed (patients keep the name they were registered with). Deleting a center only removes it from the dropdown.</p></div>')
+    return _adm_page("Manage Collecting Centers", body, msg, bool(err))
 
-            <h3 style="margin-top: 25px; color: #333;">Existing Centers</h3>
-            <table>
-                <tr>
-                    <th>Center Name</th>
-                    <th>Location</th>
-                    <th>Phone</th>
-                    <th style="text-align:center;">Action</th>
-                </tr>
-                {rows if rows else '<tr><td colspan="4" style="text-align:center;">No collecting centers added yet.</td></tr>'}
-            </table>
-        </div>
-    </body>
-    </html>
-    """
 
 @app.post("/add-center")
-def add_center(center_name: str = Form(...), location: str = Form(None), phone: str = Form(None)):
+def add_center(request: Request, center_name: str = Form(...), location: str = Form(None), phone: str = Form(None)):
+    if not user_has_access(get_current_user(request), "manage_centers"):
+        return render_locked_page("Manage Centers")
+    center_name = _adm_clean(center_name)
+    if not center_name:
+        return _adm_back("/manage-centers", "Center name is required.", True)
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO collecting_centers (center_name, location, phone) VALUES (?, ?, ?)", 
-                   (center_name, location, phone))
+    cursor.execute("SELECT 1 FROM collecting_centers WHERE LOWER(TRIM(center_name)) = LOWER(?)", (center_name,))
+    if cursor.fetchone():
+        conn.close()
+        return _adm_back("/manage-centers", f"'{center_name}' already exists.", True)
+    cursor.execute("INSERT INTO collecting_centers (center_name, location, phone) VALUES (?, ?, ?)",
+                   (center_name, _adm_clean(location), _adm_clean(phone)))
     conn.commit()
     conn.close()
-    return RedirectResponse(url="/manage-centers", status_code=303)
+    return _adm_back("/manage-centers", f"Center added: {center_name}")
 
 
-@app.get("/delete-center/{center_id}")
-def delete_center(center_id: int, request: Request):
-    current_user = get_current_user(request)
-    if not user_has_access(current_user, "manage_centers"):
+@app.post("/update-center/{center_id}")
+def update_center(center_id: int, request: Request, location: str = Form(""), phone: str = Form("")):
+    if not user_has_access(get_current_user(request), "manage_centers"):
         return render_locked_page("Manage Centers")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE collecting_centers SET location = ?, phone = ? WHERE id = ?",
+                   (_adm_clean(location), _adm_clean(phone), center_id))
+    conn.commit()
+    conn.close()
+    return _adm_back("/manage-centers", "Saved.")
 
-    # Safe delete: patients.collecting_center/center store the center's
-    # NAME as plain text (not a foreign key to collecting_centers.id), so
-    # removing a center from this list only affects future selection - it
-    # cannot alter or break any existing patient record or previously
-    # generated report, since those already have the center name saved
-    # directly on them.
+
+@app.post("/delete-center/{center_id}")
+def delete_center(center_id: int, request: Request):
+    if not user_has_access(get_current_user(request), "manage_centers"):
+        return render_locked_page("Manage Centers")
+    # patients.collecting_center / center store the center NAME as text, so
+    # removing it only removes it from future dropdowns.
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM collecting_centers WHERE id = ?", (center_id,))
     conn.commit()
     conn.close()
+    return _adm_back("/manage-centers", "Center deleted.")
+
+
+@app.get("/delete-center/{center_id}")
+def delete_center_get(center_id: int):
     return RedirectResponse(url="/manage-centers", status_code=303)
 
 
