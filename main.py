@@ -813,6 +813,45 @@ def _clamp(value, lo, hi, default):
         return default
     return max(lo, min(hi, value))
 
+_PS_NUM_SPEC = {
+    # name: (lo, hi, kind)   kind: i=int, f=float, f1=float rounded to 1 decimal
+    "row_padding_px": (0, 15, "i"), "base_font_size_px": (7, 16, "i"), "header_font_size_px": (7, 16, "i"),
+    "line_height": (1.0, 2.0, "f"), "footer_gap_px": (0, 60, "i"), "page_side_margin_mm": (5, 30, "i"),
+    "patient_box_font_size_px": (7, 16, "i"), "patient_box_padding_px": (0, 15, "i"),
+    "mlt_signature_font_size_px": (6, 20, "i"), "mlt_details_font_size_px": (6, 20, "i"),
+    "fia_margin_top_px": (-50, 100, "i"), "fia_margin_bottom_px": (-50, 100, "i"),
+    "fia_margin_left_px": (-100, 100, "i"), "fia_margin_right_px": (-50, 100, "i"),
+    "category_note_font_size": (6, 20, "i"),
+    "sig_margin_top_px": (-400, 400, "i"), "sig_margin_bottom_px": (-50, 50, "i"),
+    "sig_margin_left_px": (-400, 400, "i"), "sig_margin_right_px": (-50, 50, "i"), "sig_img_height_px": (20, 1000, "i"),
+    "note_margin_top_px": (-30, 60, "i"), "note_margin_bottom_px": (-30, 60, "i"),
+    "note_margin_left_px": (-30, 60, "i"), "note_margin_right_px": (-30, 60, "i"),
+    "note_padding_px": (0, 20, "i"), "note_line_height": (1.0, 2.0, "f"), "note_table_cell_padding_px": (0, 10, "i"),
+    "report_shift_y_mm": (-30, 30, "f1"), "barcode_width_px": (80, 600, "i"), "barcode_height_px": (8, 60, "i"),
+    "printed_on_shift_y_mm": (-4, 40, "f1"),
+}
+_PS_BOOL_KEYS = ("default_letterhead", "show_printed_on", "show_mlt_signature", "show_mlt_details", "note_show",
+                 "note_bold", "note_border", "show_mlt_signature_normal")
+_PS_TEXT_KEYS = {"mlt_name": 80, "mlt_designation": 80, "mlt_reg_no": 60}
+
+
+def _ps_overrides_from_params(params) -> dict:
+    """Clamped print-settings values from a query string / form (same rules as the
+    save handler). Used only for the unsaved live preview on /print-settings."""
+    D = DEFAULT_PRINT_SETTINGS
+    out = {}
+    for k, (lo, hi, kind) in _PS_NUM_SPEC.items():
+        v = _clamp(params.get(k), lo, hi, D[k])
+        out[k] = int(v) if kind == "i" else (round(v, 1) if kind == "f1" else v)
+    for k in _PS_BOOL_KEYS:
+        out[k] = 1 if params.get(k) else 0
+    for k, n in _PS_TEXT_KEYS.items():
+        out[k] = str(params.get(k) or "").strip()[:n]
+    al = str(params.get("note_text_align") or "left").lower()
+    out["note_text_align"] = al if al in ("left", "center", "right", "justify") else "left"
+    return out
+
+
 # Roles that always bypass permission checks entirely, regardless of what
 # is (or isn't) stored in their `permissions` column.
 FULL_ACCESS_ROLES = {"owner", "admin"}
@@ -5094,6 +5133,30 @@ table.plt{width:100%;border-collapse:collapse;font-size:var(--fs,13.5px);}
 .pl-empty{padding:30px;text-align:center;color:var(--mu);}
 .pl-toast{position:fixed;right:20px;bottom:20px;z-index:99999;padding:12px 18px;border-radius:12px;font-weight:800;color:#fff;box-shadow:0 12px 26px rgba(0,0,0,.3);display:none;max-width:360px;}
 .pl-toast.ok{background:linear-gradient(180deg,#22c55e,#15803d);} .pl-toast.err{background:linear-gradient(180deg,#ef4444,#b91c1c);}
+/* ---- standard flat look (overrides the older 3D styling) ---- */
+.pl-tools{background:var(--plc);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:12px;box-shadow:0 2px 10px rgba(13,71,161,.06);}
+.pl-row{gap:8px;}
+.pl-row+.pl-row{margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
+.pl-in,.pl-sel{height:34px;border-radius:8px;padding:0 10px;font-size:13px;box-shadow:none;}
+.pl-in:focus,.pl-sel:focus{box-shadow:0 0 0 3px var(--soft);}
+.pl-btn,.pl-btn.green,.pl-btn.gray,.pl-btn.amber{height:34px;border-radius:8px;padding:0 14px;font-size:13px;font-weight:700;box-shadow:none;background:var(--p);color:#fff;transition:filter .12s;}
+.pl-btn:hover{filter:brightness(1.1);} .pl-btn:active{transform:none;box-shadow:none;}
+.pl-btn.green{background:#16a34a;}
+.pl-btn.gray{background:var(--plc);color:var(--tx);border:1px solid var(--bd);}
+.pl-btn.gray:hover{background:var(--soft);filter:none;}
+.pl-btn.amber{background:#d97706;}
+.pl-lab{font-size:11px;min-width:92px;}
+.pl-pill{border-radius:8px;padding:4px 10px;font-size:12px;box-shadow:none;background:var(--soft);border-color:transparent;}
+.pl-note{margin-top:8px;font-size:11.5px;}
+.pl-sheet{border-radius:12px;padding:16px 18px;box-shadow:0 2px 10px rgba(13,71,161,.06);}
+.pl-head{padding-bottom:8px;margin-bottom:10px;}
+.pl-head h2{font-size:18px;}
+.plt th{padding:7px 8px;background:var(--p);color:#fff;border-bottom:0;font-size:.8em;}
+.plt td{padding:4px 8px;}
+.plt tbody tr:not(.g):hover td{background:var(--soft);}
+.plt tr.g td{background:var(--soft);border-bottom:1px solid var(--bd);padding:6px 8px;}
+.pin{height:28px;width:110px;border-radius:6px;box-shadow:none;}
+.pin:focus{box-shadow:0 0 0 3px var(--soft);}
 .pl-fs-s{--fs:12px;} .pl-fs-m{--fs:13.5px;} .pl-fs-l{--fs:15.5px;}
 @media(max-width:900px){.pl-cols.two{grid-template-columns:1fr;} .pl-stats{margin-left:0;}}
 @page{size:A4;margin:12mm;}
@@ -14813,7 +14876,7 @@ def print_settings_page(request: Request, saved: int = 0):
 
     s = get_print_settings()
     success_banner = (
-        '<div style="background:#dcfce7; color:#166534; padding:10px 16px; border-radius:8px; margin-bottom:18px; font-weight:600; font-size:14px;">'
+        '<div class="banner">'
         '<i class="fa-solid fa-circle-check"></i> Print settings saved. New reports will use these values immediately.'
         '</div>'
     ) if saved else ""
@@ -14832,7 +14895,7 @@ def _ps_field(s, name, label, hint, lo, hi, step):
 
 def _ps_text(s, name, label, maxlen):
     return (
-        '<div class="fld"><label for="f_%s">%s</label>'
+        '<div class="fld wide"><label for="f_%s">%s</label>'
         '<input type="text" id="f_%s" name="%s" maxlength="%d" value="%s" data-default="%s" data-ps="1"></div>'
     ) % (name, label, name, name, maxlen,
          html.escape(str(s.get(name) or ""), quote=True),
@@ -14918,9 +14981,27 @@ def _render_print_settings_page(s, success_banner):
          _ps_toggle(s, "show_mlt_details", "Show MLT name, designation &amp; reg. no", "fa-id-badge") +
          _ps_toggle(s, "default_letterhead", "Digital letterhead by default", "fa-file-lines"))
 
+    samples = []
+    try:
+        _c = get_db_connection()
+        _cur = _c.cursor()
+        _cur.execute("""
+            SELECT pat.patient_id, pat.test_id, COALESCE(p.name, ''), COALESCE(NULLIF(t.test_code, ''), t.test_name, 'Test')
+            FROM patient_assigned_tests pat
+            JOIN patients p ON p.id = pat.patient_id
+            JOIN tests t ON t.id = pat.test_id
+            WHERE COALESCE(p.is_cancelled, 0) = 0
+              AND EXISTS (SELECT 1 FROM patient_parameter_results r WHERE r.patient_id = pat.patient_id AND r.test_id = pat.test_id)
+            ORDER BY pat.id DESC LIMIT 12
+        """)
+        samples = [{"p": int(r[0]), "t": int(r[1]), "n": str(r[2])[:24], "c": str(r[3])[:14]} for r in _cur.fetchall()]
+        _c.close()
+    except Exception:
+        samples = []
     page = _PS_PAGE_TEMPLATE
     page = page.replace("__BANNER__", success_banner)
     page = page.replace("__CARDS__", "\n".join(cards))
+    page = page.replace("__SAMPLES__", __import__("json").dumps(samples).replace("</", "<\\/"))
     return HTMLResponse(page)
 
 
@@ -14932,61 +15013,54 @@ _PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
 <title>Print Layout Settings</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-*{box-sizing:border-box;}
-body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;
- background:radial-gradient(1200px 500px at 10% -10%,#dbeafe 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#e0e7ff 0,transparent 55%),#eef2f9;min-height:100vh;}
-.wrap{max-width:1380px;margin:0 auto;}
-.back{display:inline-block;margin-bottom:12px;color:#0f4c81;text-decoration:none;font-weight:700;}
-.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px;}
-.top h1{margin:0;font-size:24px;color:#0f3d6e;display:flex;align-items:center;gap:10px;}
-.top p{margin:0;color:#64748b;font-size:13px;flex:1;min-width:240px;}
-.banner{background:linear-gradient(180deg,#dcfce7,#bbf7d0);color:#166534;padding:11px 16px;border-radius:12px;margin-bottom:16px;font-weight:700;font-size:14px;
- box-shadow:0 6px 14px rgba(22,101,52,.15),inset 0 1px 0 #fff;}
-.presets{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
-.presets span{font-size:12px;font-weight:700;color:#475569;}
-.pbtn{border:0;border-radius:10px;padding:8px 14px;font-weight:700;font-size:12.5px;cursor:pointer;color:#0f3d6e;
- background:linear-gradient(180deg,#fff,#e2e8f0);box-shadow:0 3px 0 #b6c2d4,0 6px 10px rgba(15,23,42,.12);transition:.12s;}
-.pbtn:active{transform:translateY(3px);box-shadow:0 0 0 #b6c2d4,0 2px 4px rgba(15,23,42,.15);}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;perspective:1400px;}
-@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
-@media(max-width:700px){.grid{grid-template-columns:1fr;}}
-.pcard{background:linear-gradient(160deg,#fff 0,#f1f5fb 100%);border-radius:18px;border:1px solid #dbe4f0;border-bottom:5px solid #c3d0e4;
- box-shadow:0 18px 30px -12px rgba(15,61,110,.28),0 4px 8px rgba(15,23,42,.06),inset 0 1px 0 #fff;
- transform:rotateX(2deg);transform-origin:50% 100%;transition:transform .2s,box-shadow .2s;overflow:hidden;}
-.pcard:hover{transform:rotateX(0) translateY(-5px);box-shadow:0 26px 38px -14px rgba(15,61,110,.38),0 6px 12px rgba(15,23,42,.08),inset 0 1px 0 #fff;}
-.pcard header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:linear-gradient(180deg,#1e5fa8,#0f4c81);color:#fff;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18);}
-.pcard header h3{margin:0;font-size:15px;}
-.pcard header p{margin:1px 0 0;font-size:11.5px;opacity:.82;}
+.ps{--p:var(--primary,#0d47a1);--c:var(--card,#fff);--tx:var(--text,#1e293b);--mu:var(--muted,#64748b);--bd:var(--border,#e3eaf6);--soft:var(--primary-soft,rgba(13,71,161,.08));color:var(--tx);max-width:1180px;}
+.ps *{box-sizing:border-box;}
+.ps .back{display:inline-block;margin-bottom:8px;color:var(--p);text-decoration:none;font-weight:700;font-size:13px;}
+.ps .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.ps .top h1{margin:0;font-size:18px;color:var(--p);display:flex;align-items:center;gap:8px;}
+.ps .top p{margin:0;color:var(--mu);font-size:12.5px;flex:1;min-width:240px;}
+.ps .banner{background:#e8f5e9;color:#166534;border:1px solid #bbf7d0;padding:8px 12px;border-radius:8px;margin-bottom:12px;font-weight:600;font-size:13px;}
+.presets{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+.presets span{font-size:12px;font-weight:700;color:var(--mu);}
+.pbtn{height:30px;border:1px solid var(--bd);border-radius:8px;padding:0 12px;font-weight:700;font-size:12px;cursor:pointer;color:var(--tx);background:var(--c);font-family:inherit;}
+.pbtn:hover{background:var(--soft);}
+.ps-layout{display:grid;grid-template-columns:minmax(0,1fr) 440px;gap:14px;align-items:start;}
+@media(max-width:1100px){.ps-layout{grid-template-columns:1fr;}}
+.grid{display:grid;grid-template-columns:1fr;gap:12px;}
+.pcard{background:var(--c);border-radius:12px;border:1px solid var(--bd);box-shadow:0 2px 10px rgba(13,71,161,.06);overflow:hidden;}
+.pcard header{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--soft);border-bottom:1px solid var(--bd);color:var(--p);}
+.pcard header h3{margin:0;font-size:13.5px;font-weight:800;}
+.pcard header p{margin:0;font-size:11.5px;color:var(--mu);}
 .pcard header>div{flex:1;}
-.ic{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:16px;
- background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,.08));box-shadow:0 3px 6px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.4);}
-.mini{border:0;width:30px;height:30px;border-radius:9px;cursor:pointer;color:#fff;background:rgba(255,255,255,.18);}
-.mini:hover{background:rgba(255,255,255,.32);}
-.body{padding:16px;display:grid;gap:13px;}
-.fld label{display:block;font-size:12.5px;font-weight:700;color:#334155;margin-bottom:5px;}
-.fld input{width:100%;padding:9px 11px;border:1px solid #c5d1e3;border-radius:10px;font-size:14px;background:#fbfdff;color:#0f172a;
- box-shadow:inset 0 2px 4px rgba(15,23,42,.08);outline:none;font-family:inherit;}
-.fld input:focus{border-color:#2563eb;box-shadow:inset 0 2px 4px rgba(15,23,42,.06),0 0 0 3px rgba(37,99,235,.18);}
-.fld select{width:100%;padding:9px 11px;border:1px solid #c5d1e3;border-radius:10px;font-size:14px;background:#fbfdff;box-shadow:inset 0 2px 4px rgba(15,23,42,.08);font-family:inherit;}
-.fld select.chg{border-left:4px solid #f59e0b;}
+.ic{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;background:var(--p);color:#fff;}
+.mini{border:1px solid var(--bd);width:28px;height:28px;border-radius:8px;cursor:pointer;color:var(--mu);background:var(--c);}
+.mini:hover{background:var(--soft);color:var(--p);}
+.body{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 12px;}
+.fld label{display:block;font-size:11.5px;font-weight:800;color:var(--tx);margin-bottom:3px;}
+.fld input,.fld select{width:100%;height:32px;padding:0 9px;border:1px solid var(--bd);border-radius:8px;font-size:13px;background:var(--c);color:var(--tx);outline:none;font-family:inherit;}
+.fld input:focus,.fld select:focus{border-color:var(--p);box-shadow:0 0 0 3px var(--soft);}
+.fld select.chg,.fld input.chg{border-left:3px solid #f59e0b;}
 .fld input.bad{border-color:#ef4444;background:#fff5f5;}
-.fld input.chg{border-left:4px solid #f59e0b;}
-.hint{display:block;font-size:11px;color:#94a3b8;margin-top:3px;}
-.tgl{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;cursor:pointer;background:#f8fafc;
- box-shadow:inset 0 2px 4px rgba(15,23,42,.07);}
+.fld.wide,.tgl{grid-column:1/-1;}
+.hint{display:block;font-size:10.5px;color:var(--mu);margin-top:2px;line-height:1.25;}
+.tgl{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;cursor:pointer;background:var(--soft);}
 .tgl input{display:none;}
-.sw{width:42px;height:24px;border-radius:99px;background:#cbd5e1;position:relative;flex:none;box-shadow:inset 0 2px 4px rgba(0,0,0,.25);transition:.15s;}
-.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.35);transition:.15s;}
+.sw{width:34px;height:19px;border-radius:99px;background:#cbd5e1;position:relative;flex:none;transition:.15s;}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:.15s;}
 .tgl input:checked+.sw{background:#16a34a;}
-.tgl input:checked+.sw::after{left:21px;}
-.tx{font-size:13px;font-weight:600;color:#334155;}
-.preview{margin-top:24px;display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:22px;align-items:start;}
-@media(max-width:1000px){.preview{grid-template-columns:1fr;}}
-.pv-info{background:linear-gradient(160deg,#fff,#f1f5fb);border-radius:18px;border:1px solid #dbe4f0;border-bottom:5px solid #c3d0e4;padding:18px 20px;
- box-shadow:0 18px 30px -12px rgba(15,61,110,.28);}
-.pv-info h3{margin:0 0 6px;color:#0f3d6e;}
-.pv-info li{margin:5px 0;font-size:13px;color:#475569;}
-.stage{background:linear-gradient(160deg,#cbd5e1,#e2e8f0);border-radius:18px;padding:18px;display:flex;justify-content:center;box-shadow:inset 0 3px 8px rgba(15,23,42,.18);}
+.tgl input:checked+.sw::after{left:17px;}
+.tx{font-size:12.5px;font-weight:600;color:var(--tx);}
+.ps-side{position:sticky;top:8px;}
+.side-card{background:var(--c);border:1px solid var(--bd);border-radius:12px;padding:10px;box-shadow:0 2px 10px rgba(13,71,161,.06);}
+.side-top{display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}
+.side-top select{height:30px;border:1px solid var(--bd);border-radius:8px;background:var(--c);color:var(--tx);font-size:12px;padding:0 8px;flex:1;min-width:140px;font-family:inherit;}
+.seg{display:inline-flex;border:1px solid var(--bd);border-radius:8px;overflow:hidden;}
+.seg button{border:0;background:var(--c);color:var(--tx);height:30px;padding:0 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;}
+.seg button.on{background:var(--p);color:#fff;}
+.side-note{font-size:11px;color:var(--mu);margin:6px 2px 0;}
+.ifstage{background:#cbd5e1;border-radius:8px;overflow:hidden;position:relative;}
+.ifstage iframe{border:0;background:#fff;transform-origin:0 0;position:absolute;left:0;top:0;width:794px;height:1123px;}
+.stage{background:#cbd5e1;border-radius:8px;padding:12px;display:flex;justify-content:center;}
 #sheet{width:420px;height:594px;background:#fff;position:relative;box-shadow:0 14px 26px rgba(15,23,42,.35),0 2px 0 #fff inset;
  font-family:'Courier New',Courier,monospace;color:#000;overflow:hidden;}
 #sheet .lh{position:absolute;left:0;right:0;top:0;height:76px;background:repeating-linear-gradient(45deg,#eef2f7,#eef2f7 6px,#f8fafc 6px,#f8fafc 12px);
@@ -15007,21 +15081,21 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
 #sheet .sgi{background:#dbeafe;border:1px dashed #3b82f6;margin:0 auto;font-size:7px;display:flex;align-items:center;justify-content:center;width:70px;}
 #sheet .fia{border:1px dashed #a855f7;color:#7e22ce;font-size:7px;text-align:center;padding:3px;margin-top:4px;}
 #sheet .po{position:absolute;left:30px;bottom:10px;text-align:left;font-weight:400;font-size:6px;}
-.bar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;gap:12px;align-items:center;padding:12px;
- background:rgba(255,255,255,.92);backdrop-filter:blur(6px);border-top:1px solid #dbe4f0;box-shadow:0 -8px 20px rgba(15,23,42,.1);}
-.save{border:0;border-radius:12px;padding:12px 30px;font-weight:800;font-size:15px;color:#fff;cursor:pointer;
- background:linear-gradient(180deg,#2f80ed,#0f4c81);box-shadow:0 4px 0 #0a3560,0 8px 14px rgba(15,76,129,.35);}
-.save:active{transform:translateY(4px);box-shadow:0 0 0 #0a3560;}
-.reset{color:#64748b;text-decoration:none;font-size:13px;font-weight:600;}
-#dirty{display:none;background:#fef3c7;color:#92400e;border-radius:99px;padding:5px 12px;font-size:12px;font-weight:700;}
+
+.bar{position:sticky;bottom:0;z-index:20;display:flex;justify-content:center;gap:12px;align-items:center;padding:10px;margin-top:12px;
+ background:var(--c);border:1px solid var(--bd);border-radius:12px;box-shadow:0 -4px 14px rgba(13,71,161,.08);}
+.save{border:0;border-radius:8px;height:36px;padding:0 24px;font-weight:800;font-size:14px;color:#fff;cursor:pointer;background:var(--p);font-family:inherit;}
+.save:hover{filter:brightness(1.1);}
+.reset{color:var(--mu);text-decoration:none;font-size:12.5px;font-weight:600;}
+#dirty{display:none;background:#fef3c7;color:#92400e;border-radius:99px;padding:4px 10px;font-size:12px;font-weight:700;}
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="ps">
  <a href="/dashboard" class="back">&larr; Back to Dashboard</a>
  <div class="top">
   <h1><i class="fa-solid fa-sliders"></i> Print Layout Settings</h1>
-  <p>Adjust how printed / PDF lab reports look. Changes apply to every report immediately after saving. The preview on the bottom updates live.</p>
+  <p>Adjust how printed / PDF lab reports look. The preview on the right is a real report and updates as you type; nothing changes for patients until you press Save.</p>
   <div class="presets"><span>Presets:</span>
    <button type="button" class="pbtn" onclick="preset('compact')">Compact</button>
    <button type="button" class="pbtn" onclick="preset('standard')">Standard</button>
@@ -15030,21 +15104,19 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
  </div>
  __BANNER__
  <form id="psf" action="/print-settings" method="post">
+  <div class="ps-layout">
   <div class="grid">
   __CARDS__
   </div>
-
-  <div class="preview">
-   <div class="pv-info">
-    <h3><i class="fa-solid fa-eye"></i> Live preview</h3>
-    <ul>
-     <li>The sheet shows row spacing, font sizes, side margins, footer gap, signature and FIA graph nudges as you type.</li>
-     <li>Report font is <b>Courier New</b> on screen, print and PDF.</li>
-     <li>&ldquo;Printed on&rdquo; sits at the bottom-left in normal weight.</li>
-     <li>Out-of-range numbers turn red and are corrected automatically when you leave the box. The server also clamps every value on save.</li>
-     <li>An orange bar on a field means it differs from the default.</li>
-    </ul>
+  <aside class="ps-side"><div class="side-card">
+   <div class="side-top">
+    <select id="smp" title="Sample report used for the preview"></select>
+    <div class="seg"><button type="button" id="mN" class="on">Normal</button><button type="button" id="mL">Letterhead</button></div>
+    <button type="button" class="pbtn" id="pvOpen" title="Open the preview full size in a new tab"><i class="fa-solid fa-up-right-from-square"></i></button>
    </div>
+   <div class="ifstage" id="ifStage"><iframe id="pvFrame" title="Report preview"></iframe></div>
+   <div class="side-note" id="pvNote"></div>
+   <div id="mockWrap" style="display:none">
    <div class="stage">
     <div id="sheet">
      <div class="lh" id="pv_lh">LETTERHEAD AREA</div>
@@ -15079,6 +15151,8 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
      <div class="po" id="pv_po">Printed on: 01/12/2026 12:45 AM</div>
     </div>
    </div>
+   </div>
+  </div></aside>
   </div>
 
   <div class="bar">
@@ -15172,6 +15246,32 @@ body{margin:0;padding:26px 22px 110px;font-family:'Segoe UI',Arial,sans-serif;co
   render();mark();dirty=true;document.getElementById('dirty').style.display='inline-block';
  };
  render();mark();
+ /* ---- real-report live preview ---- */
+ var SAMPLES=__SAMPLES__, mode=0, tmr=null, frame=document.getElementById('pvFrame'), stg=document.getElementById('ifStage'), smp=document.getElementById('smp');
+ function pvUrl(){
+  var v=smp.value.split('-'), qs=new URLSearchParams(), fd=new FormData(form);
+  fd.forEach(function(val,k){qs.append(k,val);});
+  qs.set('ps_preview','1'); qs.set('letterhead',String(mode));
+  return '/report-view/'+v[0]+'/'+v[1]+'?'+qs.toString();
+ }
+ function fit(){var sc=stg.clientWidth/794; frame.style.transform='scale('+sc+')'; stg.style.height=(1123*sc)+'px';}
+ function loadPv(){ if(!SAMPLES.length)return; frame.src=pvUrl(); }
+ function schedule(){ if(!SAMPLES.length)return; clearTimeout(tmr); tmr=setTimeout(loadPv,450); }
+ if(SAMPLES.length){
+  SAMPLES.forEach(function(x){var o=document.createElement('option');o.value=x.p+'-'+x.t;o.textContent=x.n+' - '+x.c;smp.appendChild(o);});
+  document.getElementById('pvNote').textContent='Preview uses a real saved result. Zoomed out to fit - use the button above to open it full size.';
+  smp.addEventListener('change',loadPv);
+  document.getElementById('mN').onclick=function(){mode=0;this.className='on';document.getElementById('mL').className='';loadPv();};
+  document.getElementById('mL').onclick=function(){mode=1;this.className='on';document.getElementById('mN').className='';loadPv();};
+  document.getElementById('pvOpen').onclick=function(){window.open(pvUrl(),'_blank');};
+  form.addEventListener('input',schedule); form.addEventListener('change',schedule);
+  var _pr=window.preset,_rc=window.resetCard; window.preset=function(n){_pr(n);schedule();}; window.resetCard=function(b){_rc(b);schedule();};
+  window.addEventListener('resize',fit); fit(); loadPv();
+ } else {
+  stg.style.display='none'; document.getElementById('mockWrap').style.display='block';
+  document.getElementById('pvOpen').style.display='none'; document.querySelector('.seg').style.display='none'; smp.style.display='none';
+  document.getElementById('pvNote').textContent='No finished report exists yet, so a sample layout is shown. Once a patient has results, a real report preview appears here.';
+ }
 })();
 </script>
 </body>
@@ -15607,7 +15707,10 @@ async def set_critical(patient_id: int, test_id: int, request: Request):
 @app.get("/report-view/{patient_id}/{test_id}", response_class=HTMLResponse)
 def report_view(patient_id: int, test_id: int, request: Request, letterhead: Optional[int] = None):
     # Staff route: unchanged behaviour, still requires a DB-verified permission.
-    return _build_report_html(patient_id, test_id, request, letterhead=letterhead, public=False)
+    out = _build_report_html(patient_id, test_id, request, letterhead=letterhead, public=False)
+    if request.query_params.get("ps_preview") == "1" and isinstance(out, str):
+        out = out.replace("</head>", "<style>.action-bar{display:none !important;} body{margin-top:0 !important;}</style></head>", 1)
+    return out
 
 
 def _strip_staff_controls(report_html: str) -> str:
@@ -15649,6 +15752,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     # only when no explicit value is given do we fall back to the
     # admin-configured default from Print Layout Settings.
     print_settings = get_print_settings()
+    if (not public) and request.query_params.get("ps_preview") == "1" \
+            and user_has_access(get_current_user(request), "print_settings"):
+        # Unsaved live preview from /print-settings: show the real report with the typed values.
+        print_settings = {**print_settings, **_ps_overrides_from_params(request.query_params)}
     if letterhead is None:
         letterhead = print_settings["default_letterhead"]
 
