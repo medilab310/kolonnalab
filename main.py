@@ -702,6 +702,7 @@ PERMISSIONS = {
     "manage_tests":  "Manage Tests",
     "manage_doctors":"Manage Doctors",
     "manage_centers":"Manage Centers",
+    "outsource":     "Out Lab (Outsourced Tests)",
     "reports":       "Reports & Analytics",
     "manage_users":  "Manage Users",
     "share_reports": "Share Reports",
@@ -1346,6 +1347,7 @@ _SHELL_NAV = [
         ("billing", "Billing", "fa-cash-register", "/billing", "cashier_billing", None),
         ("entry", "Result Entry", "fa-file-pen", "/select-patient", None, None),
         ("cancel", "Cancel Bills", "fa-ban", "/patients-dashboard?tab=cancel_bills", None, "can_cancel_bills"),
+        ("outlab", "Out Lab", "fa-truck-medical", "/outsource", "outsource", None),
     ]),
     ("Analytics", [
         ("reports", "Reports & Analytics", "fa-chart-line", "/reports", "reports", "can_view_reports"),
@@ -1380,6 +1382,7 @@ _SHELL_MATCH = [
     ("tests", ("/manage-tests", "/edit-test-category", "/manage-ranges", "/edit-parameter", "/load-standard-templates")),
     ("doctors", ("/manage-doctors",)),
     ("centers", ("/manage-centers",)),
+    ("outlab", ("/outsource",)),
     ("print", ("/print-settings",)),
     ("users", ("/manage-users", "/edit-user")),
     ("maintenance", ("/maintenance",)),
@@ -3358,6 +3361,10 @@ def init_db():
 
     _ensure_package_tables(cursor)
     _ensure_billing_tables(cursor)
+    try:
+        _ensure_outsource_tables(cursor)
+    except Exception as exc:
+        print("outsource tables skipped:", exc)
 
     try:
         _lk_sync(cursor)
@@ -4332,6 +4339,7 @@ PERMISSION_GROUPS = [
         ("manage_tests", "fa-gear", "Manage tests, ranges and packages"),
         ("manage_doctors", "fa-user-doctor", "Manage referring doctors"),
         ("manage_centers", "fa-hospital", "Manage collecting centers"),
+        ("outsource", "fa-truck-medical", "Out Lab: send samples, receive reports, pay out labs"),
         ("print_settings", "fa-sliders", "Change print layout settings"),
     ]),
     ("Administration", "fa-user-shield", [
@@ -7472,6 +7480,11 @@ async def add_patient_post(request: Request):
                     VALUES (?, ?, datetime('now'), ?)
                 """, (patient_id, test_id, price_override_map.get(test_id)))
 
+        try:
+            _os_sync(cursor)
+        except Exception as exc:
+            print("outsource sync skipped:", exc)
+
         conn.commit()
         conn.close()
         
@@ -8056,6 +8069,754 @@ def delete_doctor(doctor_id: int, request: Request):
 def delete_doctor_get(doctor_id: int):
     # Deleting through a plain link is no longer allowed (it can be triggered by accident).
     return RedirectResponse(url="/manage-doctors", status_code=303)
+
+
+# ====================================================================
+# OUT LAB  -  outsourced tests (samples sent to another lab)
+# ====================================================================
+def _ensure_outsource_tables(cursor):
+    cursor.execute("CREATE TABLE IF NOT EXISTS out_labs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, phone TEXT, notes TEXT)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS outsource_tests (test_id INTEGER PRIMARY KEY, out_lab_id INTEGER NOT NULL, out_price REAL DEFAULT 0)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS outsource_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL,
+            test_id INTEGER NOT NULL,
+            out_lab_id INTEGER NOT NULL,
+            out_price REAL DEFAULT 0,
+            patient_price REAL DEFAULT 0,
+            status TEXT DEFAULT 'Pending',
+            sent_at TEXT,
+            received_at TEXT,
+            received_by TEXT,
+            remarks TEXT,
+            created_at TEXT,
+            UNIQUE(patient_id, test_id)
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_outorders_status ON outsource_orders(status, out_lab_id)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS outsource_files (order_id INTEGER PRIMARY KEY, filename TEXT, mime TEXT, data TEXT)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS outsource_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            out_lab_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            paid_at TEXT,
+            note TEXT,
+            paid_by TEXT
+        )
+    """)
+
+
+def _os_sync(cursor):
+    """Create an order row for every outsourced test on every (non-cancelled) bill
+    and drop 'Pending' rows whose test was removed from the patient."""
+    cursor.execute("""
+        INSERT OR IGNORE INTO outsource_orders
+            (patient_id, test_id, out_lab_id, out_price, patient_price, status, created_at)
+        SELECT pat.patient_id, pat.test_id, ot.out_lab_id, COALESCE(ot.out_price, 0),
+               COALESCE(pat.price_override, t.price, 0), 'Pending', COALESCE(p.created_at, datetime('now'))
+        FROM patient_assigned_tests pat
+        JOIN outsource_tests ot ON ot.test_id = pat.test_id
+        JOIN tests t ON t.id = pat.test_id
+        JOIN patients p ON p.id = pat.patient_id
+        WHERE COALESCE(p.is_cancelled, 0) = 0
+        GROUP BY pat.patient_id, pat.test_id
+    """)
+    cursor.execute("""
+        DELETE FROM outsource_orders WHERE status = 'Pending' AND NOT EXISTS (
+            SELECT 1 FROM patient_assigned_tests pat
+            WHERE pat.patient_id = outsource_orders.patient_id AND pat.test_id = outsource_orders.test_id)
+    """)
+
+
+_OS_CSS = _ADM_CSS + """
+.adm { max-width: 1250px; }
+.os-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 12px; }
+.os-tab { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 14px; border:1px solid var(--border,#cbd5e1); border-radius:8px; background:var(--card,#fff); color:var(--text,#334155); font-size:12.5px; font-weight:700; text-decoration:none; }
+.os-tab:hover { border-color: var(--primary,#0d47a1); }
+.os-tab.on { background: var(--primary,#0d47a1); color:#fff; border-color: var(--primary,#0d47a1); }
+.os-tab b { background:rgba(0,0,0,.12); border-radius:10px; padding:0 7px; font-size:11px; line-height:18px; }
+.os-tab.on b { background:rgba(255,255,255,.25); }
+.os-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-bottom:10px; }
+.os-bar > div { min-width:150px; }
+.adm select, .adm input[type=date], .adm input[type=file] { height:34px; padding:4px 8px; border:1px solid var(--border,#cbd5e1); border-radius:8px; font-size:13px; background:var(--card,#fff); color:var(--text,#1e293b); box-sizing:border-box; max-width:100%; font-family:inherit; }
+.adm input[type=file] { height:auto; padding:3px 6px; font-size:12px; }
+.adm-table td select, .adm-table td input[type=date] { height:30px; width:100%; }
+.os-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-bottom:12px; }
+.os-stat { background:var(--card,#fff); border:1px solid var(--border,#e3eaf6); border-radius:10px; padding:10px 12px; }
+.os-stat span { display:block; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.3px; color:var(--muted,#64748b); }
+.os-stat b { font-size:19px; color:var(--primary,#0d47a1); }
+.os-stat.bad b { color:#b91c1c; }
+.os-pill { display:inline-block; padding:1px 9px; border-radius:10px; font-size:11px; font-weight:800; }
+.os-pill.w { background:#fef3c7; color:#92400e; }
+.os-pill.r { background:#fee2e2; color:#b91c1c; }
+.os-pill.g { background:#dcfce7; color:#166534; }
+.os-pill.x { background:#e5e7eb; color:#475569; }
+.os-sub { font-size:11.5px; color:var(--muted,#64748b); }
+.adm-num { text-align:right; white-space:nowrap; }
+.os-wrap { overflow-x:auto; }
+.os-rcv { display:grid; grid-template-columns:minmax(110px,1fr) 125px; gap:4px; min-width:300px; }
+.os-rcv .full { grid-column:1 / -1; }
+.adm-btn.ghost { background:var(--card,#fff); color:var(--primary,#0d47a1); border:1px solid var(--border,#cbd5e1); }
+.adm-btn.ok { background:#16a34a; }
+@media print { .no-print { display:none !important; } }
+"""
+
+
+def _os_today() -> str:
+    return datetime.now(SRI_LANKA_TZ).strftime("%Y-%m-%d")
+
+
+def _os_date(v) -> str:
+    v = (v or "").strip()
+    try:
+        datetime.strptime(v, "%Y-%m-%d")
+        return v
+    except Exception:
+        return _os_today()
+
+
+def _os_money(v) -> str:
+    try:
+        return f"{float(v or 0):,.2f}"
+    except Exception:
+        return "0.00"
+
+
+def _os_float(v) -> float:
+    try:
+        n = float(str(v).replace(",", "").strip() or 0)
+    except Exception:
+        return 0.0
+    return n if n == n and n >= 0 else 0.0
+
+
+def _os_denied(request: Request):
+    if not user_has_access(get_current_user(request), "outsource"):
+        return render_locked_page("Out Lab (Outsourced Tests)")
+    return None
+
+
+def _os_back(tab: str, msg: str, err: bool = False, extra: str = ""):
+    return RedirectResponse(
+        url=f"/outsource?tab={tab}&msg=" + quote(msg) + ("&err=1" if err else "") + extra, status_code=303)
+
+
+def _os_days_since(d: str) -> int:
+    try:
+        return (datetime.now(SRI_LANKA_TZ).date() - datetime.strptime((d or "")[:10], "%Y-%m-%d").date()).days
+    except Exception:
+        return 0
+
+
+_OS_ORDER_SQL = (
+    "SELECT o.*, l.name AS lab_name, t.test_name, t.specimen, "
+    "p.title AS p_title, p.name AS p_name, COALESCE(p.age_years, p.age) AS p_age, p.gender AS p_gender, p.phone AS p_phone, "
+    "COALESCE(p.is_cancelled, 0) AS cancelled, f.filename AS file_name "
+    "FROM outsource_orders o "
+    "JOIN out_labs l ON l.id = o.out_lab_id "
+    "JOIN tests t ON t.id = o.test_id "
+    "JOIN patients p ON p.id = o.patient_id "
+    "LEFT JOIN outsource_files f ON f.order_id = o.id "
+)
+
+
+def _os_fetch_orders(cursor, status: str, lab: int, q: str, ids=None):
+    where, args = [], []
+    if ids is not None:
+        where.append("o.id IN (" + ",".join("?" * len(ids)) + ")")
+        args += list(ids)
+    else:
+        where.append("o.status = ?")
+        args.append(status)
+        if status == "Pending":
+            where.append("COALESCE(p.is_cancelled, 0) = 0")
+    if lab:
+        where.append("o.out_lab_id = ?")
+        args.append(lab)
+    if q:
+        like = f"%{q}%"
+        where.append("(p.name LIKE ? OR CAST(o.patient_id AS TEXT) = ? OR t.test_name LIKE ? OR p.phone LIKE ?)")
+        args += [like, q, like, like]
+    sql = _OS_ORDER_SQL + "WHERE " + " AND ".join(where) + " ORDER BY o.id DESC LIMIT 500"
+    cursor.execute(sql, args)
+    return [dict(r) for r in cursor.fetchall()]
+
+
+def _os_pat_cell(r, esc) -> str:
+    who = (str(r.get("p_title") or "") + " " + str(r.get("p_name") or "")).strip()
+    sub = " / ".join(x for x in [str(r.get("p_age") or ""), str(r.get("p_gender") or "")] if x)
+    canc = ' <span class="os-pill x">Cancelled bill</span>' if r.get("cancelled") else ""
+    return (f'<a href="/patient-results/{int(r["patient_id"])}" style="color:var(--primary,#0d47a1);font-weight:800;text-decoration:none;">#{int(r["patient_id"])}</a> '
+            f'{esc(who)}{canc}<div class="os-sub">{esc(sub)}</div>')
+
+
+@app.get("/outsource", response_class=HTMLResponse)
+def outsource_page(request: Request, tab: str = "send", lab: int = 0, q: str = "", msg: str = "", err: int = 0):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    tab = tab if tab in ("send", "wait", "recv", "labs", "pay") else "send"
+    q = (q or "").strip()
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    me = get_current_user(request).get("username") or ""
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        _ensure_outsource_tables(cursor)
+        _os_sync(cursor)
+        conn.commit()
+    except Exception as exc:
+        print("outsource sync failed:", exc)
+
+    cursor.execute("SELECT * FROM out_labs ORDER BY name")
+    labs = [dict(r) for r in cursor.fetchall()]
+    lab_opts = "".join(f'<option value="{l["id"]}"{" selected" if l["id"] == lab else ""}>{esc(l["name"])}</option>' for l in labs)
+
+    cursor.execute(
+        "SELECT o.status, COUNT(*) FROM outsource_orders o JOIN patients p ON p.id = o.patient_id "
+        "WHERE o.status != 'Pending' OR COALESCE(p.is_cancelled, 0) = 0 GROUP BY o.status")
+    cnt = {r[0]: r[1] for r in cursor.fetchall()}
+
+    def tab_link(key, label, icon, n=None):
+        badge = f" <b>{n}</b>" if n is not None else ""
+        return (f'<a class="os-tab{" on" if tab == key else ""}" href="/outsource?tab={key}">'
+                f'<i class="fa-solid {icon}"></i> {label}{badge}</a>')
+
+    tabs = ('<div class="os-tabs no-print">'
+            + tab_link("send", "To Send", "fa-box-open", cnt.get("Pending", 0))
+            + tab_link("wait", "Awaiting Report", "fa-hourglass-half", cnt.get("Sent", 0))
+            + tab_link("recv", "Received", "fa-circle-check", cnt.get("Received", 0))
+            + tab_link("pay", "Payments / Balance", "fa-scale-balanced")
+            + tab_link("labs", "Out Labs &amp; Prices", "fa-gear")
+            + '</div>')
+
+    def filter_bar(tabkey):
+        return (f'<form method="get" action="/outsource" class="os-bar no-print"><input type="hidden" name="tab" value="{tabkey}">'
+                f'<div><label>Search</label><input type="text" name="q" value="{esc(q)}" placeholder="Name / patient # / test / phone"></div>'
+                f'<div><label>Out Lab</label><select name="lab"><option value="0">All labs</option>{lab_opts}</select></div>'
+                '<div><button class="adm-btn" type="submit">Filter</button></div></form>')
+
+    body = tabs
+
+    # ------------------------------------------------------------ TO SEND
+    if tab == "send":
+        rows_d = _os_fetch_orders(cursor, "Pending", lab, q)
+        rows = ""
+        for r in rows_d:
+            rows += (
+                f'<tr><td><input type="checkbox" name="ids" value="{r["id"]}" class="os-ck"></td>'
+                f'<td>{_os_pat_cell(r, esc)}</td>'
+                f'<td><b>{esc(r["test_name"])}</b><div class="os-sub">{esc(r.get("specimen") or "")}</div></td>'
+                f'<td>{esc(r["lab_name"])}</td>'
+                f'<td class="adm-num">{_os_money(r["out_price"])}</td>'
+                f'<td class="adm-num">{_os_money(r["patient_price"])}</td>'
+                f'<td class="os-sub">{esc(str(r.get("created_at") or "")[:16])}</td></tr>')
+        if not rows:
+            rows = '<tr><td colspan="7" class="adm-empty">Nothing waiting to be sent. Outsourced tests appear here automatically when a patient is registered.</td></tr>'
+        body += (
+            filter_bar("send")
+            + '<form method="post" action="/outsource/mark-sent" id="sendform"><div class="adm-card"><h3>Samples to send out</h3>'
+            '<div class="os-bar no-print"><div><label>Sent date</label>'
+            f'<input type="date" name="sent_date" value="{_os_today()}"></div>'
+            '<div><button class="adm-btn" type="submit">Mark selected as Sent</button></div>'
+            '<div><button class="adm-btn ghost" type="submit" formmethod="get" formaction="/outsource/print" formtarget="_blank">Print send list</button></div></div>'
+            '<div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th style="width:30px;"><input type="checkbox" onclick="document.querySelectorAll(\'.os-ck\').forEach(function(c){c.checked=this.checked}.bind(this))"></th>'
+            '<th>Patient</th><th>Test / Sample</th><th>Out Lab</th><th class="adm-num">Out price</th><th class="adm-num">Bill price</th><th>Registered</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table></div></div></form>')
+
+    # ------------------------------------------------------------ AWAITING
+    elif tab == "wait":
+        rows_d = _os_fetch_orders(cursor, "Sent", lab, q)
+        rows = ""
+        for r in rows_d:
+            days = _os_days_since(r.get("sent_at"))
+            cls = "r" if days >= 7 else ("w" if days >= 3 else "g")
+            oid = r["id"]
+            rows += (
+                f'<tr><td>{_os_pat_cell(r, esc)}</td>'
+                f'<td><b>{esc(r["test_name"])}</b><div class="os-sub">{esc(r.get("specimen") or "")}</div></td>'
+                f'<td>{esc(r["lab_name"])}</td>'
+                f'<td>{esc(str(r.get("sent_at") or "")[:10])}<div><span class="os-pill {cls}">{days} day{"s" if days != 1 else ""}</span></div></td>'
+                f'<td><div class="os-rcv">'
+                f'<input type="text" name="received_by" form="rc{oid}" value="{esc(me)}" placeholder="Received by" required>'
+                f'<input type="date" name="received_date" form="rc{oid}" value="{_os_today()}">'
+                f'<input type="file" name="report_file" form="rc{oid}" accept="application/pdf,image/*" class="full">'
+                f'<input type="text" name="remarks" form="rc{oid}" placeholder="Remarks (optional)" class="full">'
+                f'</div></td>'
+                f'<td><div class="adm-act"><button class="adm-btn sm ok" form="rc{oid}">Receive</button>'
+                f'<button class="adm-btn sm ghost" form="us{oid}" onclick="return confirm(\'Move back to To Send?\')">Undo</button>'
+                f'<form id="rc{oid}" method="post" action="/outsource/receive/{oid}" enctype="multipart/form-data"></form>'
+                f'<form id="us{oid}" method="post" action="/outsource/unsend/{oid}"></form></div></td></tr>')
+        if not rows:
+            rows = '<tr><td colspan="6" class="adm-empty">No samples are waiting for a report.</td></tr>'
+        body += (filter_bar("wait")
+                 + '<div class="adm-card"><h3>Sent - waiting for report</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+                 '<th>Patient</th><th>Test</th><th>Out Lab</th><th>Sent</th><th>Report received</th><th>Action</th></tr></thead>'
+                 f'<tbody>{rows}</tbody></table></div>'
+                 '<p class="os-sub" style="margin-top:8px;">Amber = 3+ days waiting, red = 7+ days. Attach the returned report (PDF / image, up to 3 MB) if you want it stored with the patient.</p></div>')
+
+    # ------------------------------------------------------------ RECEIVED
+    elif tab == "recv":
+        rows_d = _os_fetch_orders(cursor, "Received", lab, q)
+        rows = ""
+        for r in rows_d:
+            oid = r["id"]
+            f_html = (f'<a href="/outsource/file/{oid}" target="_blank" style="color:var(--primary,#0d47a1);font-weight:700;">'
+                      f'<i class="fa-solid fa-paperclip"></i> {esc(r["file_name"])}</a>') if r.get("file_name") else '<span class="os-sub">-</span>'
+            rows += (
+                f'<tr><td>{_os_pat_cell(r, esc)}</td>'
+                f'<td><b>{esc(r["test_name"])}</b></td><td>{esc(r["lab_name"])}</td>'
+                f'<td>{esc(str(r.get("sent_at") or "")[:10])}</td>'
+                f'<td>{esc(str(r.get("received_at") or "")[:10])}</td>'
+                f'<td><b>{esc(r.get("received_by"))}</b><div class="os-sub">{esc(r.get("remarks") or "")}</div></td>'
+                f'<td>{f_html}</td>'
+                f'<td><form method="post" action="/outsource/unreceive/{oid}" onsubmit="return confirm(\'Move back to Awaiting Report?\')" style="margin:0;">'
+                f'<button class="adm-btn sm ghost">Undo</button></form></td></tr>')
+        if not rows:
+            rows = '<tr><td colspan="8" class="adm-empty">No received reports yet.</td></tr>'
+        body += (filter_bar("recv")
+                 + '<div class="adm-card"><h3>Reports received (latest 500)</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+                 '<th>Patient</th><th>Test</th><th>Out Lab</th><th>Sent</th><th>Received</th><th>Received by</th><th>Report</th><th></th></tr></thead>'
+                 f'<tbody>{rows}</tbody></table></div></div>')
+
+    # ------------------------------------------------------------ LABS & PRICES
+    elif tab == "labs":
+        cursor.execute("SELECT out_lab_id, COUNT(*) FROM outsource_tests GROUP BY out_lab_id")
+        n_tests = {r[0]: r[1] for r in cursor.fetchall()}
+        cursor.execute("SELECT out_lab_id, COUNT(*) FROM outsource_orders GROUP BY out_lab_id")
+        n_orders = {r[0]: r[1] for r in cursor.fetchall()}
+        lrows = ""
+        for l in labs:
+            lid = l["id"]
+            used = n_tests.get(lid, 0) + n_orders.get(lid, 0)
+            dis = ' disabled title="In use"' if used else ''
+            lrows += (
+                f'<tr><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required></td>'
+                f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
+                f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
+                f'<td class="adm-n">{n_tests.get(lid, 0)}</td><td class="adm-n">{n_orders.get(lid, 0)}</td>'
+                f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>'
+                f'<button class="adm-btn sm del" form="ld{lid}"{dis} onclick="return confirm(\'Delete this out lab?\')">Delete</button>'
+                f'<form id="lu{lid}" method="post" action="/outsource/lab-update/{lid}"></form>'
+                f'<form id="ld{lid}" method="post" action="/outsource/lab-delete/{lid}"></form></div></td></tr>')
+        if not lrows:
+            lrows = '<tr><td colspan="6" class="adm-empty">No out labs added yet. Add one above, then mark which tests are sent to it.</td></tr>'
+
+        cursor.execute(
+            "SELECT t.id, t.test_name, COALESCE(t.price,0) AS price, t.department, ot.out_lab_id, COALESCE(ot.out_price,0) AS out_price "
+            "FROM tests t LEFT JOIN outsource_tests ot ON ot.test_id = t.id "
+            "ORDER BY (ot.test_id IS NULL), t.test_name")
+        trows = ""
+        for t in [dict(r) for r in cursor.fetchall()]:
+            tid = t["id"]
+            sel = "".join(f'<option value="{l["id"]}"{" selected" if l["id"] == t["out_lab_id"] else ""}>{esc(l["name"])}</option>' for l in labs)
+            mapped = t["out_lab_id"] is not None
+            margin = float(t["price"]) - float(t["out_price"])
+            trows += (
+                f'<tr class="os-trow" data-s="{esc(str(t["test_name"]).lower())}"><td><b>{esc(t["test_name"])}</b>'
+                f'<div class="os-sub">{esc(t.get("department") or "")}</div></td>'
+                f'<td class="adm-num">{_os_money(t["price"])}</td>'
+                f'<td><select name="out_lab_id" form="tm{tid}"><option value="">- Not outsourced -</option>{sel}</select></td>'
+                f'<td><input type="number" step="0.01" min="0" name="out_price" form="tm{tid}" value="{t["out_price"] if mapped else ""}" placeholder="0.00" style="width:100px;text-align:right;"></td>'
+                f'<td class="adm-num">{_os_money(margin) if mapped else "-"}</td>'
+                f'<td><button class="adm-btn sm" form="tm{tid}">Save</button>'
+                f'<form id="tm{tid}" method="post" action="/outsource/test-save/{tid}"></form></td></tr>')
+        if not trows:
+            trows = '<tr><td colspan="6" class="adm-empty">No tests found.</td></tr>'
+
+        body += (
+            '<div class="adm-card"><h3>Add Out Lab</h3><form action="/outsource/lab-add" method="post" class="adm-add">'
+            '<div><label>Lab Name</label><input type="text" name="name" required placeholder="e.g. Asiri Central Lab"></div>'
+            '<div><label>Phone</label><input type="text" name="phone"></div>'
+            '<div><label>Notes</label><input type="text" name="notes" placeholder="Courier, contact person..."></div>'
+            '<div><button class="adm-btn" type="submit">+ Add Lab</button></div></form></div>'
+            '<div class="adm-card"><h3>Out Labs</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Name</th><th>Phone</th><th>Notes</th><th style="text-align:center;">Tests</th><th style="text-align:center;">Orders</th><th>Action</th></tr></thead>'
+            f'<tbody>{lrows}</tbody></table></div></div>'
+            '<div class="adm-card"><h3>Outsourced Tests &amp; Out-lab Price</h3>'
+            '<p class="os-sub" style="margin:-4px 0 8px;">Pick the lab and the price the out lab charges you. Margin = bill price - out price (your commission). '
+            'Changing a price updates samples that are still in "To Send"; samples already sent keep their old price.</p>'
+            '<div class="os-bar"><div><label>Find test</label><input type="text" id="ostf" placeholder="Type to filter..." oninput="var v=this.value.toLowerCase();document.querySelectorAll(\'.os-trow\').forEach(function(r){r.style.display=r.dataset.s.indexOf(v)>-1?\'\':\'none\'})"></div></div>'
+            '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Test</th><th class="adm-num">Bill price</th><th>Out Lab</th><th class="adm-num">Out price</th><th class="adm-num">Margin</th><th></th></tr></thead>'
+            f'<tbody>{trows}</tbody></table></div></div>')
+
+    # ------------------------------------------------------------ PAYMENTS
+    else:
+        cursor.execute(
+            "SELECT out_lab_id, COUNT(*), COALESCE(SUM(out_price),0), COALESCE(SUM(patient_price),0) FROM outsource_orders "
+            "WHERE status IN ('Sent','Received') GROUP BY out_lab_id")
+        agg = {r[0]: (r[1], float(r[2]), float(r[3])) for r in cursor.fetchall()}
+        cursor.execute("SELECT out_lab_id, COALESCE(SUM(amount),0) FROM outsource_payments GROUP BY out_lab_id")
+        paid = {r[0]: float(r[1]) for r in cursor.fetchall()}
+        tot_pay = tot_paid = tot_bill = 0.0
+        prow = ""
+        for l in labs:
+            n, pay, bill = agg.get(l["id"], (0, 0.0, 0.0))
+            pd = paid.get(l["id"], 0.0)
+            bal = pay - pd
+            tot_pay += pay
+            tot_paid += pd
+            tot_bill += bill
+            prow += (
+                f'<tr><td><b>{esc(l["name"])}</b></td><td class="adm-n">{n}</td>'
+                f'<td class="adm-num">{_os_money(bill)}</td><td class="adm-num">{_os_money(pay)}</td>'
+                f'<td class="adm-num">{_os_money(bill - pay)}</td><td class="adm-num">{_os_money(pd)}</td>'
+                f'<td class="adm-num"><b style="color:{"#b91c1c" if bal > 0.005 else "#166534"}">{_os_money(bal)}</b></td>'
+                f'<td><a class="adm-btn sm ghost" style="text-decoration:none;display:inline-flex;align-items:center;" href="/outsource?tab=pay&lab={l["id"]}#stmt">Statement</a></td></tr>')
+        if not prow:
+            prow = '<tr><td colspan="8" class="adm-empty">No out labs yet.</td></tr>'
+
+        cursor.execute(
+            "SELECT pm.*, l.name AS lab_name FROM outsource_payments pm JOIN out_labs l ON l.id = pm.out_lab_id "
+            + ("WHERE pm.out_lab_id = ? " if lab else "") + "ORDER BY pm.id DESC LIMIT 60", ((lab,) if lab else ()))
+        hist = ""
+        for pm in [dict(r) for r in cursor.fetchall()]:
+            hist += (f'<tr><td>{esc(str(pm.get("paid_at") or "")[:10])}</td><td>{esc(pm["lab_name"])}</td>'
+                     f'<td class="adm-num">{_os_money(pm["amount"])}</td><td>{esc(pm.get("note") or "")}</td><td class="os-sub">{esc(pm.get("paid_by") or "")}</td>'
+                     f'<td><form method="post" action="/outsource/pay-delete/{pm["id"]}" onsubmit="return confirm(\'Delete this payment entry?\')" style="margin:0;">'
+                     f'<button class="adm-btn sm del">Delete</button></form></td></tr>')
+        if not hist:
+            hist = '<tr><td colspan="6" class="adm-empty">No payments recorded.</td></tr>'
+
+        stmt = ""
+        if lab:
+            cursor.execute(_OS_ORDER_SQL + "WHERE o.out_lab_id = ? AND o.status IN ('Sent','Received') ORDER BY o.id DESC LIMIT 500", (lab,))
+            srows = ""
+            for r in [dict(x) for x in cursor.fetchall()]:
+                srows += (f'<tr><td>{_os_pat_cell(r, esc)}</td><td>{esc(r["test_name"])}</td>'
+                          f'<td>{esc(str(r.get("sent_at") or "")[:10])}</td>'
+                          f'<td><span class="os-pill {"g" if r["status"] == "Received" else "w"}">{esc(r["status"])}</span></td>'
+                          f'<td class="adm-num">{_os_money(r["patient_price"])}</td><td class="adm-num">{_os_money(r["out_price"])}</td>'
+                          f'<td class="adm-num">{_os_money(float(r["patient_price"] or 0) - float(r["out_price"] or 0))}</td></tr>')
+            if not srows:
+                srows = '<tr><td colspan="7" class="adm-empty">No samples sent to this lab yet.</td></tr>'
+            stmt = ('<div class="adm-card" id="stmt"><h3>Statement - ' + esc(next((l["name"] for l in labs if l["id"] == lab), "")) + '</h3>'
+                    '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Patient</th><th>Test</th><th>Sent</th><th>Status</th>'
+                    '<th class="adm-num">Bill price</th><th class="adm-num">Out price</th><th class="adm-num">Commission</th></tr></thead>'
+                    f'<tbody>{srows}</tbody></table></div></div>')
+
+        body += (
+            '<div class="os-cards">'
+            f'<div class="os-stat"><span>Billed to patients (sent)</span><b>{_os_money(tot_bill)}</b></div>'
+            f'<div class="os-stat"><span>Payable to out labs</span><b>{_os_money(tot_pay)}</b></div>'
+            f'<div class="os-stat"><span>Your commission</span><b>{_os_money(tot_bill - tot_pay)}</b></div>'
+            f'<div class="os-stat"><span>Paid so far</span><b>{_os_money(tot_paid)}</b></div>'
+            f'<div class="os-stat bad"><span>Balance to pay</span><b>{_os_money(tot_pay - tot_paid)}</b></div></div>'
+            '<div class="adm-card"><h3>Balance by Out Lab</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Out Lab</th><th style="text-align:center;">Samples</th><th class="adm-num">Billed</th><th class="adm-num">Payable</th>'
+            '<th class="adm-num">Commission</th><th class="adm-num">Paid</th><th class="adm-num">Balance</th><th></th></tr></thead>'
+            f'<tbody>{prow}</tbody></table></div>'
+            '<p class="os-sub" style="margin-top:8px;">Payable counts every sample marked as Sent or Received, at the out-lab price. Pending samples are not counted until they are sent.</p></div>'
+            '<div class="adm-card"><h3>Record a payment to an out lab</h3><form action="/outsource/pay" method="post" class="adm-add">'
+            f'<div><label>Out Lab</label><select name="out_lab_id" required><option value="">- Select -</option>{lab_opts}</select></div>'
+            '<div><label>Amount</label><input type="number" step="0.01" min="0.01" name="amount" required></div>'
+            f'<div><label>Date</label><input type="date" name="paid_at" value="{_os_today()}"></div>'
+            '<div><label>Note</label><input type="text" name="note" placeholder="Cash / bank ref..."></div>'
+            '<div><button class="adm-btn" type="submit">Save Payment</button></div></form></div>'
+            + stmt +
+            '<div class="adm-card"><h3>Payment History</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Date</th><th>Out Lab</th><th class="adm-num">Amount</th><th>Note</th><th>By</th><th></th></tr></thead>'
+            f'<tbody>{hist}</tbody></table></div></div>')
+
+    conn.close()
+    banner = f'<div class="adm-msg{" err" if err else ""}">{esc(msg)}</div>' if msg else ""
+    return HTMLResponse(
+        '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>Out Lab - Outsourced Tests</title><style>' + _OS_CSS + '</style></head><body><div class="adm">'
+        '<a href="/dashboard" class="back-link no-print">&larr; Back to Dashboard</a>'
+        '<h2>Out Lab - Outsourced Tests</h2>' + banner + body + '</div></body></html>')
+
+
+# ------------------------------------------------------------- actions
+@app.post("/outsource/lab-add")
+def outsource_lab_add(request: Request, name: str = Form(""), phone: str = Form(""), notes: str = Form("")):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    name = _adm_clean(name)
+    if not name:
+        return _os_back("labs", "Lab name is required.", True)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _ensure_outsource_tables(cursor)
+    cursor.execute("SELECT 1 FROM out_labs WHERE LOWER(name) = LOWER(?)", (name,))
+    if cursor.fetchone():
+        conn.close()
+        return _os_back("labs", "That lab already exists.", True)
+    cursor.execute("INSERT INTO out_labs (name, phone, notes) VALUES (?, ?, ?)", (name, _adm_clean(phone), _adm_clean(notes)))
+    conn.commit()
+    conn.close()
+    return _os_back("labs", "Out lab added.")
+
+
+@app.post("/outsource/lab-update/{lab_id}")
+def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), phone: str = Form(""), notes: str = Form("")):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    name = _adm_clean(name)
+    if not name:
+        return _os_back("labs", "Lab name is required.", True)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM out_labs WHERE LOWER(name) = LOWER(?) AND id != ?", (name, lab_id))
+    if cursor.fetchone():
+        conn.close()
+        return _os_back("labs", "Another lab already uses that name.", True)
+    cursor.execute("UPDATE out_labs SET name = ?, phone = ?, notes = ? WHERE id = ?", (name, _adm_clean(phone), _adm_clean(notes), lab_id))
+    conn.commit()
+    conn.close()
+    return _os_back("labs", "Out lab updated.")
+
+
+@app.post("/outsource/lab-delete/{lab_id}")
+def outsource_lab_delete(request: Request, lab_id: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT (SELECT COUNT(*) FROM outsource_tests WHERE out_lab_id = ?) + (SELECT COUNT(*) FROM outsource_orders WHERE out_lab_id = ?) "
+        "+ (SELECT COUNT(*) FROM outsource_payments WHERE out_lab_id = ?)", (lab_id, lab_id, lab_id))
+    if (cursor.fetchone()[0] or 0) > 0:
+        conn.close()
+        return _os_back("labs", "This lab is in use (tests, samples or payments) and cannot be deleted.", True)
+    cursor.execute("DELETE FROM out_labs WHERE id = ?", (lab_id,))
+    conn.commit()
+    conn.close()
+    return _os_back("labs", "Out lab deleted.")
+
+
+@app.post("/outsource/test-save/{test_id}")
+def outsource_test_save(request: Request, test_id: int, out_lab_id: str = Form(""), out_price: str = Form("")):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if not (out_lab_id or "").strip():
+        # un-mark: remove mapping and any not-yet-sent samples of this test
+        cursor.execute("DELETE FROM outsource_tests WHERE test_id = ?", (test_id,))
+        cursor.execute("DELETE FROM outsource_orders WHERE test_id = ? AND status = 'Pending'", (test_id,))
+        conn.commit()
+        conn.close()
+        return _os_back("labs", "Test is no longer outsourced.")
+    try:
+        lid = int(out_lab_id)
+    except Exception:
+        conn.close()
+        return _os_back("labs", "Invalid lab.", True)
+    cursor.execute("SELECT 1 FROM out_labs WHERE id = ?", (lid,))
+    if not cursor.fetchone():
+        conn.close()
+        return _os_back("labs", "Lab not found.", True)
+    price = _os_float(out_price)
+    cursor.execute("DELETE FROM outsource_tests WHERE test_id = ?", (test_id,))
+    cursor.execute("INSERT INTO outsource_tests (test_id, out_lab_id, out_price) VALUES (?, ?, ?)", (test_id, lid, price))
+    cursor.execute("UPDATE outsource_orders SET out_lab_id = ?, out_price = ? WHERE test_id = ? AND status = 'Pending'", (lid, price, test_id))
+    conn.commit()
+    conn.close()
+    return _os_back("labs", "Saved. New and pending samples will use this lab and price.")
+
+
+@app.post("/outsource/mark-sent")
+async def outsource_mark_sent(request: Request):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    form = await request.form()
+    ids = [int(x) for x in form.getlist("ids") if str(x).isdigit()]
+    if not ids:
+        return _os_back("send", "Select at least one sample.", True)
+    d = _os_date(form.get("sent_date"))
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE outsource_orders SET status = 'Sent', sent_at = ? WHERE status = 'Pending' AND id IN (" + ",".join("?" * len(ids)) + ")",
+        [d] + ids)
+    conn.commit()
+    conn.close()
+    return _os_back("send", f"{len(ids)} sample(s) marked as sent.")
+
+
+@app.post("/outsource/unsend/{oid}")
+def outsource_unsend(request: Request, oid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE outsource_orders SET status = 'Pending', sent_at = NULL WHERE id = ? AND status = 'Sent'", (oid,))
+    conn.commit()
+    conn.close()
+    return _os_back("wait", "Moved back to To Send.")
+
+
+_OS_MAX_FILE = 3 * 1024 * 1024
+
+
+@app.post("/outsource/receive/{oid}")
+async def outsource_receive(request: Request, oid: int, received_by: str = Form(""), received_date: str = Form(""),
+                            remarks: str = Form(""), report_file: UploadFile = File(None)):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    who = _adm_clean(received_by)
+    if not who:
+        return _os_back("wait", "Enter the name of the person who received the report.", True)
+    data, fname, mime = None, "", ""
+    if report_file is not None and (report_file.filename or "").strip():
+        data = await report_file.read()
+        mime = (report_file.content_type or "").lower()
+        if len(data) > _OS_MAX_FILE:
+            return _os_back("wait", "File is too large (max 3 MB).", True)
+        if not (mime == "application/pdf" or mime.startswith("image/")):
+            return _os_back("wait", "Only PDF or image files can be attached.", True)
+        fname = re.sub(r"[^A-Za-z0-9._ -]", "_", os.path.basename(report_file.filename))[:80] or "report"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE outsource_orders SET status = 'Received', received_at = ?, received_by = ?, remarks = ? WHERE id = ? AND status = 'Sent'",
+        (_os_date(received_date), who, _adm_clean(remarks), oid))
+    if data:
+        cursor.execute("DELETE FROM outsource_files WHERE order_id = ?", (oid,))
+        cursor.execute("INSERT INTO outsource_files (order_id, filename, mime, data) VALUES (?, ?, ?, ?)",
+                       (oid, fname, mime, base64.b64encode(data).decode("ascii")))
+    conn.commit()
+    conn.close()
+    return _os_back("wait", "Report received and recorded.")
+
+
+@app.post("/outsource/unreceive/{oid}")
+def outsource_unreceive(request: Request, oid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE outsource_orders SET status = 'Sent', received_at = NULL, received_by = NULL WHERE id = ? AND status = 'Received'", (oid,))
+    conn.commit()
+    conn.close()
+    return _os_back("recv", "Moved back to Awaiting Report.")
+
+
+@app.get("/outsource/file/{oid}")
+def outsource_file(request: Request, oid: int):
+    denied = _os_denied(request)
+    if denied:
+        # patient-results users may also view report files
+        if not user_has_access(get_current_user(request), "can_edit_results"):
+            return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT filename, mime, data FROM outsource_files WHERE order_id = ?", (oid,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return HTMLResponse("File not found", status_code=404)
+    mime = row[1] if (row[1] == "application/pdf" or str(row[1]).startswith("image/")) else "application/octet-stream"
+    return Response(content=base64.b64decode(row[2]), media_type=mime,
+                    headers={"Content-Disposition": f'inline; filename="{row[0]}"', "X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/outsource/pay")
+def outsource_pay(request: Request, out_lab_id: int = Form(0), amount: str = Form(""), paid_at: str = Form(""), note: str = Form("")):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    amt = _os_float(amount)
+    if not out_lab_id or amt <= 0:
+        return _os_back("pay", "Choose a lab and enter an amount.", True)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM out_labs WHERE id = ?", (out_lab_id,))
+    if not cursor.fetchone():
+        conn.close()
+        return _os_back("pay", "Lab not found.", True)
+    cursor.execute("INSERT INTO outsource_payments (out_lab_id, amount, paid_at, note, paid_by) VALUES (?, ?, ?, ?, ?)",
+                   (out_lab_id, amt, _os_date(paid_at), _adm_clean(note), get_current_user(request).get("username") or ""))
+    conn.commit()
+    conn.close()
+    return _os_back("pay", "Payment recorded.")
+
+
+@app.post("/outsource/pay-delete/{pid}")
+def outsource_pay_delete(request: Request, pid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM outsource_payments WHERE id = ?", (pid,))
+    conn.commit()
+    conn.close()
+    return _os_back("pay", "Payment deleted.")
+
+
+@app.get("/outsource/print", response_class=HTMLResponse)
+def outsource_print(request: Request, ids: list[int] = Query(default=[])):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    if not ids:
+        return HTMLResponse("<p style='font-family:sans-serif;padding:20px'>Select samples on the To Send tab first.</p>")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    rows_d = _os_fetch_orders(cursor, "Pending", 0, "", ids=ids[:500])
+    conn.close()
+    rows_d.sort(key=lambda r: (str(r["lab_name"]).lower(), r["patient_id"]))
+    out, cur = "", None
+    for r in rows_d:
+        if r["lab_name"] != cur:
+            cur = r["lab_name"]
+            out += f'<tr class="g"><td colspan="6">{esc(cur)}</td></tr>'
+        who = (str(r.get("p_title") or "") + " " + str(r.get("p_name") or "")).strip()
+        out += (f'<tr><td>#{int(r["patient_id"])}</td><td>{esc(who)}</td><td>{esc(r.get("p_age") or "")} / {esc(r.get("p_gender") or "")}</td>'
+                f'<td>{esc(r["test_name"])}</td><td>{esc(r.get("specimen") or "")}</td><td>{esc(str(r.get("created_at") or "")[:10])}</td></tr>')
+    return HTMLResponse(
+        '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Sample send list</title><style>'
+        'body{font-family:Segoe UI,Arial,sans-serif;font-size:13px;padding:18px;color:#111}h2{margin:0 0 4px}'
+        'table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #999;padding:5px 8px;text-align:left}'
+        'th{background:#eee}tr.g td{background:#dde7f7;font-weight:800}</style></head><body onload="window.print()">'
+        f'<h2>Samples sent to out lab</h2><div>Date: {_os_today()} &nbsp; Total: {len(rows_d)}</div>'
+        '<table><thead><tr><th>Pt #</th><th>Patient</th><th>Age / Sex</th><th>Test</th><th>Sample</th><th>Registered</th></tr></thead>'
+        f'<tbody>{out}</tbody></table><p style="margin-top:30px">Sent by: ____________ &nbsp;&nbsp; Received by (courier): ____________</p></body></html>')
+
+
+def _os_patient_panel(cursor, patient_id: int) -> str:
+    """Small card for the patient result page listing outsourced tests."""
+    try:
+        cursor.execute(_OS_ORDER_SQL + "WHERE o.patient_id = ? ORDER BY o.id", (patient_id,))
+        rows = [dict(r) for r in cursor.fetchall()]
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    items = ""
+    for r in rows:
+        st = r["status"]
+        pill = {"Received": "background:#dcfce7;color:#166534;", "Sent": "background:#fef3c7;color:#92400e;"}.get(st, "background:#e5e7eb;color:#475569;")
+        extra = ""
+        if st == "Received":
+            extra = f' &middot; received by {esc(r.get("received_by"))} on {esc(str(r.get("received_at") or "")[:10])}'
+            if r.get("file_name"):
+                extra += f' &middot; <a href="/outsource/file/{r["id"]}" target="_blank">report</a>'
+        elif st == "Sent":
+            extra = f' &middot; sent {esc(str(r.get("sent_at") or "")[:10])}'
+        items += (f'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:5px 0;border-top:1px solid #e2e8f0;font-size:12.5px;">'
+                  f'<b>{esc(r["test_name"])}</b> <span style="color:#64748b;">&rarr; {esc(r["lab_name"])}</span>'
+                  f'<span style="{pill}padding:1px 9px;border-radius:10px;font-size:11px;font-weight:800;">{esc(st)}</span>'
+                  f'<span style="color:#64748b;">{extra}</span></div>')
+    return ('<div style="background:#fff;border:1px solid #c3d2ea;border-radius:10px;padding:10px 14px;margin-bottom:14px;">'
+            '<div style="font-weight:800;color:#0d47a1;font-size:13px;margin-bottom:4px;"><i class="fa-solid fa-truck-medical"></i> Outsourced tests (Out Lab)</div>'
+            + items + '</div>')
 
 
 # --- COLLECTING CENTERS MANAGEMENT ---
@@ -11275,6 +12036,17 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
     tests_by_category = {}
     total_tests = len(tests)
     completed_count = 0
+    _os_recv = set()
+    _os_panel = ""
+    try:
+        _ensure_outsource_tables(cursor)
+        _os_sync(cursor)
+        conn.commit()
+        cursor.execute("SELECT test_id FROM outsource_orders WHERE patient_id = ? AND status = 'Received'", (patient_id,))
+        _os_recv = {r[0] for r in cursor.fetchall()}
+        _os_panel = _os_patient_panel(cursor, patient_id)
+    except Exception as exc:
+        print("outsource panel skipped:", exc)
 
     for t_row in tests:
         cat_name = t_row["category_name"]
@@ -11420,6 +12192,8 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     # Used by the Verified / Pending badge: parameter-based
                     # tests (FBC etc.) keep their values in patient_parameter_results,
                     # not in the single "result" column, so both must count.
+                    completed_count += 1
+                elif t_id in _os_recv:
                     completed_count += 1
 
                 if has_results:
@@ -11771,6 +12545,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
             </div>
 
             {alert_banner}
+            {_os_panel}
 
             <div class="main-grid">
                 <!-- LEFT SIDE: Editable Patient Info Form -->
