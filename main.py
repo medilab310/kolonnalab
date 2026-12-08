@@ -8205,6 +8205,16 @@ def _os_back(tab: str, msg: str, err: bool = False, path: str = "/outsource"):
     return RedirectResponse(url=f"{path}{sep}msg=" + quote(msg) + ("&err=1" if err else ""), status_code=303)
 
 
+def _os_heal(cursor):
+    """Drop out-lab rows whose patient, test or bill line no longer exists
+    (e.g. removed through Maintenance), so counts and balances stay correct."""
+    cursor.execute(
+        "DELETE FROM outsource_orders WHERE "
+        "NOT EXISTS (SELECT 1 FROM patients p WHERE p.id = outsource_orders.patient_id) OR "
+        "NOT EXISTS (SELECT 1 FROM tests t WHERE t.id = outsource_orders.test_id) OR "
+        "NOT EXISTS (SELECT 1 FROM patient_assigned_tests x WHERE x.patient_id = outsource_orders.patient_id AND x.test_id = outsource_orders.test_id)")
+
+
 def _os_days_since(d: str) -> int:
     try:
         return (datetime.now(SRI_LANKA_TZ).date() - datetime.strptime((d or "")[:10], "%Y-%m-%d").date()).days
@@ -8292,6 +8302,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
     cursor = conn.cursor()
     try:
         _ensure_outsource_tables(cursor)
+        _os_heal(cursor)
         conn.commit()
     except Exception as exc:
         print("outsource tables failed:", exc)
@@ -10441,6 +10452,7 @@ def delete_test(test_id: int):
             ("DELETE FROM report_results WHERE report_id IN (SELECT id FROM reports WHERE test_id = ?)", (test_id,)),
             ("DELETE FROM reports WHERE test_id = ?", (test_id,)),
             ("DELETE FROM results WHERE test_id = ?", (test_id,)),
+            ("DELETE FROM outsource_orders WHERE test_id = ?", (test_id,)),
             ("DELETE FROM patient_assigned_tests WHERE test_id = ?", (test_id,)),
             ("DELETE FROM test_parameters WHERE test_id = ?", (test_id,)),
             ("DELETE FROM tests WHERE id = ?", (test_id,))
@@ -16550,6 +16562,7 @@ _PATIENT_CHILD_DELETES = (
     "DELETE FROM patient_report_bundle_tokens WHERE patient_id = ?",
     "DELETE FROM bill_payments WHERE patient_id = ?",
     "DELETE FROM bill_accounts WHERE patient_id = ?",
+    "DELETE FROM outsource_orders WHERE patient_id = ?",
 )
 
 
