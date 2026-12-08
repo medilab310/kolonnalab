@@ -1683,7 +1683,7 @@ def _shell_header_html(user: dict) -> str:
   <div class="ms-hright">
     <form class="ms-search" action="/patients-dashboard" method="get" role="search">
       <i class="fa-solid fa-magnifying-glass"></i>
-      <input type="text" name="search" id="msGlobalSearch" placeholder="Search patient name or ref no..." autocomplete="off">
+      <input type="text" name="search" id="msGlobalSearch" placeholder="Search patient name, ref no or phone..." autocomplete="off">
       <kbd>/</kbd>
     </form>
     <div class="ms-clock">
@@ -2351,6 +2351,37 @@ def normalize_wa_phone(raw) -> str:
 # Reference number prefix (KOL-0001). Another lab can change it with the
 # REF_PREFIX environment variable, without touching the code.
 REF_PREFIX = re.sub(r"[^A-Za-z0-9]", "", os.environ.get("REF_PREFIX", "KOL")).upper() or "KOL"
+
+
+_PHONE_SQL = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE({c},''),' ',''),'-',''),'+',''),'(',''),')','')"
+
+
+def _phone_key(raw):
+    """Digits of a phone-like text for matching. Full numbers are reduced to their
+    last 9 digits so 0771234567, 077 123 4567, +94771234567 and 94771234567 all
+    match each other. Returns '' when the text is not phone-like."""
+    t = str(raw or "").strip()
+    if not t or not re.fullmatch(r"[\d\s+\-()]+", t):
+        return ""
+    d = re.sub(r"\D", "", t)
+    if len(d) < 3:
+        return ""
+    return d[-9:] if len(d) >= 9 else d
+
+
+def _phone_sql_clause(col, raw):
+    """(' OR <normalised phone col> LIKE ?', '%key%') or ('', None)."""
+    k = _phone_key(raw)
+    if not k:
+        return "", None
+    return " OR " + _PHONE_SQL.format(c=col) + " LIKE ?", "%" + k + "%"
+
+
+def _ref_id(text):
+    """Patient id when the text is a reference number (KOL-0004, PRI-0004, optionally
+    followed by '|...' from a barcode scanner); otherwise None."""
+    m_ = re.match(r"^(?:PRI|%s)-0*(\d+)(?:\||$)" % re.escape(REF_PREFIX), str(text or "").strip(), re.I)
+    return int(m_.group(1)) if m_ else None
 
 
 def _norm_scan(text) -> str:
@@ -5826,8 +5857,13 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
 
     if search and search.strip():
         search_term = f"%{_norm_scan(search)}%"
-        where_sql += " AND (p.name LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ?)"
-        where_params.extend([search_term, search_term, search_term])
+        if _ref_id(search) is not None:
+            where_sql += " AND p.id = ?"
+            where_params.append(_ref_id(search))
+        else:
+            _pc, _pp = _phone_sql_clause("p.phone", search)
+            where_sql += " AND (p.name LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ?" + _pc + ")"
+            where_params.extend([search_term, search_term, search_term] + ([_pp] if _pp else []))
 
     try:
         cursor.execute(f"""
@@ -5908,7 +5944,7 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
                 <input type="hidden" name="tab" value="cancel_bills">
                 <div class="pd-field grow">
                     <label for="pdCancelSearch">Search Lab/Invoice No or Patient Name</label>
-                    <input id="pdCancelSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Search by Lab/Invoice No or Patient Name...">
+                    <input id="pdCancelSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Search by Lab/Invoice No, Patient Name or Phone...">
                 </div>
                 <div class="pd-actions">
                     <button type="submit" class="pd-btn pd-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
@@ -5967,8 +6003,13 @@ def patients_dashboard(
 
     if search and search.strip():
         search_term = f"%{_norm_scan(search)}%"
-        where_sql += " AND (CAST(id AS TEXT) LIKE ? OR name LIKE ?)"
-        where_params.extend([search_term, search_term])
+        if _ref_id(search) is not None:
+            where_sql += " AND id = ?"
+            where_params.append(_ref_id(search))
+        else:
+            _pc, _pp = _phone_sql_clause("phone", search)
+            where_sql += " AND (CAST(id AS TEXT) LIKE ? OR name LIKE ?" + _pc + ")"
+            where_params.extend([search_term, search_term] + ([_pp] if _pp else []))
 
     if start_date and start_date.strip():
         where_sql += " AND DATE(created_at) >= ?"
@@ -6160,7 +6201,7 @@ def patients_dashboard(
             <form method="get" action="/patients-dashboard" class="pd-filter">
                 <div class="pd-field grow">
                     <label for="pdSearch">Search Patient (Name, Ref No)</label>
-                    <input id="pdSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Type name or ref no...">
+                    <input id="pdSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Type name, ref no or phone no...">
                 </div>
                 <div class="pd-field">
                     <label for="pdStart">Start Date</label>
@@ -6218,12 +6259,27 @@ def lookup_patient_by_phone(request: Request, phone: str = ""):
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    cols = ("title, name, age_years, age_months, age_days, gender, doctor, collecting_center")
     cursor.execute(
-        "SELECT title, name, age_years, age_months, age_days, gender, doctor, collecting_center "
-        "FROM patients WHERE phone = ? ORDER BY id DESC LIMIT 1",
+        f"SELECT {cols} FROM patients WHERE phone = ? AND COALESCE(is_cancelled, 0) = 0 ORDER BY id DESC LIMIT 1",
         (phone,)
     )
     row = cursor.fetchone()
+    visits = 0
+    key = _phone_key(phone)
+    if not row and len(key) >= 9:
+        # Same number written differently (spaces, +94, leading 0 ...).
+        cursor.execute(
+            f"SELECT {cols} FROM patients WHERE " + _PHONE_SQL.format(c="phone") +
+            " LIKE ? AND COALESCE(is_cancelled, 0) = 0 ORDER BY id DESC LIMIT 1", ("%" + key,))
+        row = cursor.fetchone()
+    if row:
+        if len(key) >= 9:
+            cursor.execute("SELECT COUNT(*) FROM patients WHERE " + _PHONE_SQL.format(c="phone") +
+                           " LIKE ? AND COALESCE(is_cancelled, 0) = 0", ("%" + key,))
+        else:
+            cursor.execute("SELECT COUNT(*) FROM patients WHERE phone = ? AND COALESCE(is_cancelled, 0) = 0", (phone,))
+        visits = int(cursor.fetchone()[0] or 0)
     conn.close()
 
     if not row:
@@ -6239,6 +6295,7 @@ def lookup_patient_by_phone(request: Request, phone: str = ""):
         "gender": row[5] or "",
         "doctor": row[6] or "",
         "collecting_center": row[7] or "",
+        "visits": visits,
     }
 
 
@@ -6706,6 +6763,11 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                     <input type="text" name="manual_bill_no" id="manualBillInput" inputmode="numeric" maxlength="4" pattern="[0-9]{{1,4}}"
                            placeholder="e.g. 042" style="max-width: 150px;">
                 </div>
+                <div class="form-group" style="margin-bottom: 12px;">
+                    <label>Phone Number: <small style="font-weight:400; color:#64748b;">(enter first - returning patients fill in automatically)</small></label>
+                    <input type="text" name="phone" id="phoneInput" placeholder="0771234567" inputmode="tel" autocomplete="off" autofocus oninput="onPhoneInput()" onblur="onPhoneInput()">
+                    <span id="phoneLookupStatus" style="font-size:12px; color:#0f4c81; display:block; margin-top:3px; min-height:16px;"></span>
+                </div>
                 <div class="form-group row-group">
                     <div class="col-title">
                         <label>Title:</label>
@@ -6742,11 +6804,6 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
                         </select>
-                    </div>
-                    <div style="flex: 1;">
-                        <label>Phone Number:</label>
-                        <input type="text" name="phone" id="phoneInput" placeholder="0771234567" oninput="onPhoneInput()">
-                        <span id="phoneLookupStatus" style="font-size:12px; color:#0f4c81; display:block; margin-top:3px;"></span>
                     </div>
                 </div>
 
@@ -6804,11 +6861,11 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 clearTimeout(phoneLookupTimer);
                 const phone = document.getElementById("phoneInput").value.trim();
                 const status = document.getElementById("phoneLookupStatus");
-                if (phone.length < 7) {{
+                if (phone.replace(/\\D/g, "").length < 9) {{
                     status.textContent = "";
                     return;
                 }}
-                phoneLookupTimer = setTimeout(() => lookupPatientByPhone(phone), 450);
+                phoneLookupTimer = setTimeout(() => lookupPatientByPhone(phone), 350);
             }}
 
             async function lookupPatientByPhone(phone) {{
@@ -6818,7 +6875,8 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                     const res = await fetch("/api/lookup-patient-by-phone?phone=" + encodeURIComponent(phone));
                     const data = await res.json();
                     if (!data.found) {{
-                        status.textContent = "No existing patient found for this number - new record.";
+                        status.textContent = "New patient - no earlier visits with this number.";
+                        status.style.color = "#0f4c81";
                         return;
                     }}
                     if (data.title) document.getElementById("titleSelect").value = data.title;
@@ -6837,7 +6895,8 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                         const centerSel = document.getElementById("centerSelect");
                         if ([...centerSel.options].some(o => o.value === data.collecting_center)) centerSel.value = data.collecting_center;
                     }}
-                    status.textContent = "Existing patient found - fields auto-filled. You can still edit them.";
+                    status.textContent = "Returning patient (" + (data.visits || 1) + " previous visit" + ((data.visits || 1) > 1 ? "s" : "") + ") - details auto-filled. You can still edit them.";
+                    status.style.color = "#15803d";
                 }} catch (err) {{
                     status.textContent = "";
                 }}
@@ -9722,12 +9781,21 @@ def patient_previous_history(patient_id: int):
         gender = str(patient.get("gender") or "").strip()
 
         if phone:
-            cursor.execute("""
-                SELECT id, title, name, created_at
-                FROM patients
-                WHERE id <> ? AND COALESCE(is_cancelled, 0) = 0 AND phone = ?
-                ORDER BY id DESC LIMIT 100
-            """, (patient_id, phone))
+            _hk = _phone_key(phone)
+            if len(_hk) >= 9:
+                cursor.execute("""
+                    SELECT id, title, name, created_at
+                    FROM patients
+                    WHERE id <> ? AND COALESCE(is_cancelled, 0) = 0 AND """ + _PHONE_SQL.format(c="phone") + """ LIKE ?
+                    ORDER BY id DESC LIMIT 100
+                """, (patient_id, "%" + _hk))
+            else:
+                cursor.execute("""
+                    SELECT id, title, name, created_at
+                    FROM patients
+                    WHERE id <> ? AND COALESCE(is_cancelled, 0) = 0 AND phone = ?
+                    ORDER BY id DESC LIMIT 100
+                """, (patient_id, phone))
         elif name:
             cursor.execute("""
                 SELECT id, title, name, created_at
@@ -10615,9 +10683,6 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
         if cat_name not in tests_by_category:
             tests_by_category[cat_name] = []
         tests_by_category[cat_name].append(t_row)
-        
-        if t_row["result"] and str(t_row["result"]).strip():
-            completed_count += 1
 
     # 3. Build Categories, Parameters & Comment Boxes HTML with Formatting Toolbar
     categories_html = ""
@@ -10753,6 +10818,11 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     param_values.append((p_id_param, p_name_val, default_val, p_val, unit_val, selected_ref, p_bold))
 
                 has_results = bool(main_result and str(main_result).strip()) or has_saved_param_value
+                if has_results:
+                    # Used by the Verified / Pending badge: parameter-based
+                    # tests (FBC etc.) keep their values in patient_parameter_results,
+                    # not in the single "result" column, so both must count.
+                    completed_count += 1
 
                 if has_results:
                     value_input_attr = 'disabled style="flex: 2; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; outline: none; background: #f1f5f9; color: #64748b; cursor: not-allowed;"'
