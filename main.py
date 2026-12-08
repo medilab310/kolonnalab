@@ -10128,50 +10128,58 @@ def patient_previous_history(patient_id: int):
             cursor.execute("SELECT id, title, name, created_at FROM patients WHERE id = -1")
         visits = cursor.fetchall()
 
-        visit_blocks = []
-        for visit in visits:
-            vid = int(visit["id"])
-            cursor.execute("""
-                SELECT pat.test_id, pat.result, COALESCE(NULLIF(t.test_code, ''), t.test_name, 'Test') AS test_code,
+        # Batch-load tests and parameter results for all visits (2 queries instead of one per test).
+        vids = [int(v["id"]) for v in visits]
+        tests_by_visit, params_by_key = {}, {}
+        if vids:
+            ph = ",".join("?" * len(vids))
+            cursor.execute(f"""
+                SELECT pat.patient_id, pat.test_id, pat.result, COALESCE(NULLIF(t.test_code, ''), t.test_name, 'Test') AS test_code,
                        COALESCE(t.test_name, 'Unknown Test') AS test_name
                 FROM patient_assigned_tests pat
                 LEFT JOIN tests t ON t.id = pat.test_id
-                WHERE pat.patient_id = ? ORDER BY pat.id
-            """, (vid,))
-            visit_tests = cursor.fetchall()
-            test_rows = []
-            for test in visit_tests:
+                WHERE pat.patient_id IN ({ph}) ORDER BY pat.id
+            """, vids)
+            for r in cursor.fetchall():
+                tests_by_visit.setdefault(int(r["patient_id"]), []).append(r)
+            cursor.execute(f"""
+                SELECT ppr.patient_id, ppr.test_id, COALESCE(tp.param_name, 'Parameter') AS parameter_name,
+                       ppr.result_value, COALESCE(tp.unit, '') AS unit
+                FROM patient_parameter_results ppr
+                LEFT JOIN test_parameters tp ON tp.id = ppr.parameter_id
+                WHERE ppr.patient_id IN ({ph})
+                  AND ppr.result_value IS NOT NULL AND TRIM(ppr.result_value) <> ''
+                ORDER BY ppr.id
+            """, vids)
+            for r in cursor.fetchall():
+                params_by_key.setdefault((int(r["patient_id"]), int(r["test_id"] or 0)), []).append(r)
+
+        esc = lambda v: html.escape(str(v if v is not None else ""))
+        visit_blocks = []
+        for idx, visit in enumerate(visits):
+            vid = int(visit["id"])
+            body_rows = ""
+            n_tests = 0
+            for test in tests_by_visit.get(vid, []):
+                n_tests += 1
                 tid = int(test["test_id"] or 0)
-                cursor.execute("""
-                    SELECT COALESCE(tp.param_name, 'Parameter') AS parameter_name,
-                           ppr.result_value, COALESCE(tp.unit, '') AS unit
-                    FROM patient_parameter_results ppr
-                    LEFT JOIN test_parameters tp ON tp.id = ppr.parameter_id
-                    WHERE ppr.patient_id = ? AND ppr.test_id = ?
-                      AND ppr.result_value IS NOT NULL AND TRIM(ppr.result_value) <> ''
-                    ORDER BY ppr.id
-                """, (vid, tid))
-                values = cursor.fetchall()
-                rows_html = "".join(
-                    '<tr><td>' + html.escape(str(v["parameter_name"] or "Parameter")) + '</td><td><strong>' +
-                    html.escape(str(v["result_value"] or "")) + '</strong></td><td>' + html.escape(str(v["unit"] or "")) + '</td></tr>'
-                    for v in values
-                )
-                if not rows_html and test["result"] and str(test["result"]).strip():
-                    rows_html = '<tr><td>Main Result</td><td><strong>' + html.escape(str(test["result"])) + '</strong></td><td></td></tr>'
-                if not rows_html:
-                    rows_html = '<tr><td colspan="3" style="color:#94a3b8;">No saved result values for this test.</td></tr>'
-                test_rows.append(
-                    '<section class="history-test"><h3>' + html.escape(str(test["test_code"] or "Test")) +
-                    ' <small>' + html.escape(str(test["test_name"] or "")) + '</small></h3>' +
-                    '<table><thead><tr><th>Parameter</th><th>Previous Result</th><th>Unit</th></tr></thead><tbody>' + rows_html + '</tbody></table></section>'
-                )
-            visit_date = html.escape(str(visit["created_at"] or "Date not recorded"))
-            visit_ref = html.escape(f"Visit #{vid}")
+                body_rows += ('<tr class="ph-test"><td colspan="3"><b>' + esc(test["test_code"] or "Test") + '</b>'
+                              '<span>' + esc(test["test_name"]) + '</span></td></tr>')
+                vals = params_by_key.get((vid, tid), [])
+                if vals:
+                    for v in vals:
+                        body_rows += ('<tr><td>' + esc(v["parameter_name"] or "Parameter") + '</td><td class="ph-val">' +
+                                      esc(v["result_value"]) + '</td><td class="ph-unit">' + esc(v["unit"]) + '</td></tr>')
+                elif test["result"] and str(test["result"]).strip():
+                    body_rows += '<tr><td>Main Result</td><td class="ph-val">' + esc(test["result"]) + '</td><td class="ph-unit"></td></tr>'
+                else:
+                    body_rows += '<tr><td colspan="3" class="ph-none">No saved result values for this test.</td></tr>'
+            table = ('<table class="ph-table"><thead><tr><th>Parameter</th><th>Previous Result</th><th>Unit</th></tr></thead><tbody>' +
+                     body_rows + '</tbody></table>') if body_rows else '<p class="ph-none" style="padding:10px 14px;margin:0;">No tests were recorded for this visit.</p>'
             visit_blocks.append(
-                '<article class="history-visit"><header><strong>' + visit_date + '</strong><span>' + visit_ref + '</span></header>' +
-                (''.join(test_rows) if test_rows else '<p class="empty">No tests were recorded for this visit.</p>') + '</article>'
-            )
+                '<details class="ph-visit"' + (' open' if idx == 0 else '') + '><summary><b>' + esc(visit["created_at"] or "Date not recorded") +
+                '</b><span class="ph-pill">' + str(n_tests) + ' test' + ('' if n_tests == 1 else 's') + '</span><span class="ph-ref">Visit #' + str(vid) + '</span></summary>' +
+                table + '</details>')
         safe_name = html.escape(((patient.get("title") or "") + " " + name).strip())
         if not phone and not name:
             identity_note = "No phone number or patient name is available to match earlier visits."
@@ -10179,8 +10187,39 @@ def patient_previous_history(patient_id: int):
             identity_note = "No earlier visits were found using the available patient matching details."
         else:
             identity_note = f"Showing {len(visits)} earlier visit(s)."
-        return HTMLResponse(f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Previous Patient History</title>
-        <style>body{{margin:0;padding:24px;background:#f1f5fb;color:#172554;font-family:Segoe UI,Arial,sans-serif}}.wrap{{max-width:1100px;margin:auto}}.head{{background:#17479b;color:#fff;padding:18px 22px;border-radius:12px;font-size:20px;font-weight:800;box-shadow:0 3px 10px #0001}}.sub{{background:#fff;border:1px solid #dbe4f0;border-radius:10px;padding:14px 18px;margin:16px 0;color:#334155}}.history-visit{{background:#fff;border:1px solid #dbe4f0;border-radius:12px;padding:16px;margin:14px 0;box-shadow:0 3px 12px #00000008}}.history-visit>header{{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #e2e8f0;padding-bottom:10px;margin-bottom:12px}}.history-test{{margin:12px 0 16px}}.history-test h3{{font-size:14px;color:#17479b;margin:0 0 7px}}.history-test small{{font-weight:500;color:#64748b;margin-left:6px}}table{{width:100%;border-collapse:collapse;font-size:13px}}th,td{{text-align:left;padding:8px;border-bottom:1px solid #edf2f7}}th{{color:#64748b;background:#f8fafc}}.empty{{color:#94a3b8}}.back{{display:inline-block;margin-top:12px;color:#17479b;font-weight:700;text-decoration:none}}@media(max-width:600px){{body{{padding:12px}}.history-visit>header{{flex-direction:column}}}}</style></head><body><main class="wrap"><div class="head">Previous Patient History</div><div class="sub"><strong>{safe_name}</strong><br><span>{html.escape(phone or 'Phone not recorded')} · {identity_note}</span></div>{''.join(visit_blocks) if visit_blocks else '<div class="history-visit empty">No previous visit history available.</div>'}<a class="back" href="/patient-results/{patient_id}">← Back to Result Entry</a></main></body></html>""")
+        css = """
+.ph { max-width: 1000px; color: var(--text,#1e293b); }
+.ph-card { background: var(--card,#fff); border:1px solid var(--border,#e3eaf6); border-radius:12px; box-shadow:0 2px 10px rgba(13,71,161,.06); }
+.ph-who { padding:12px 16px; margin-bottom:12px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; }
+.ph-who strong { font-size:16px; color: var(--primary,#0d47a1); }
+.ph-who span { font-size:13px; color: var(--muted,#64748b); }
+.ph-visit { background: var(--card,#fff); border:1px solid var(--border,#e3eaf6); border-radius:12px; margin-bottom:10px; overflow:hidden; box-shadow:0 2px 8px rgba(13,71,161,.05); }
+.ph-visit summary { cursor:pointer; padding:10px 14px; display:flex; align-items:center; gap:10px; list-style:none; font-size:14px; background: var(--primary-soft,rgba(13,71,161,.06)); color: var(--primary,#0d47a1); }
+.ph-visit summary::-webkit-details-marker { display:none; }
+.ph-visit summary::before { content:"\\25B8"; font-size:12px; transition:transform .15s; }
+.ph-visit[open] summary::before { transform:rotate(90deg); }
+.ph-pill { background: var(--primary,#0d47a1); color:#fff; border-radius:999px; padding:1px 9px; font-size:11px; font-weight:700; }
+.ph-ref { margin-left:auto; font-size:12px; color: var(--muted,#64748b); font-weight:600; }
+.ph-table { width:100%; border-collapse:collapse; font-size:13px; }
+.ph-table th { text-align:left; padding:6px 14px; font-size:11.5px; text-transform:uppercase; letter-spacing:.3px; color: var(--muted,#64748b); border-bottom:1px solid var(--border,#e3eaf6); }
+.ph-table td { padding:5px 14px; border-bottom:1px solid var(--border,#eef2f8); color: var(--text,#1e293b); }
+.ph-table tr.ph-test td { background: var(--primary-soft,rgba(13,71,161,.04)); padding:6px 14px; }
+.ph-table tr.ph-test b { color: var(--primary,#0d47a1); }
+.ph-table tr.ph-test span { margin-left:8px; color: var(--muted,#64748b); font-size:12px; }
+.ph-val { font-weight:800; }
+.ph-unit { color: var(--muted,#64748b); }
+.ph-none { color: var(--muted,#94a3b8); font-style:italic; }
+.ph-back { display:inline-block; margin-top:6px; color: var(--primary,#0d47a1); font-weight:700; text-decoration:none; font-size:13px; }
+@media (max-width:600px) { .ph-table th, .ph-table td { padding:5px 8px; } .ph-ref { display:none; } }
+"""
+        empty = '<div class="ph-card ph-none" style="padding:14px 16px;">No previous visit history available.</div>'
+        return HTMLResponse(
+            '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            '<title>Previous Patient History</title><style>' + css + '</style></head><body><div class="ph">'
+            '<a class="ph-back" href="/patient-results/' + str(patient_id) + '">&larr; Back to Result Entry</a>'
+            '<h2>Previous Patient History</h2>'
+            '<div class="ph-card ph-who"><strong>' + safe_name + '</strong><span>' + html.escape(phone or 'Phone not recorded') + ' &middot; ' + identity_note + '</span></div>'
+            + (''.join(visit_blocks) if visit_blocks else empty) + '</div></body></html>')
     except Exception as exc:
         return HTMLResponse("<h3>Unable to load previous history.</h3><p>Please contact the system administrator.</p>", status_code=500)
     finally:
