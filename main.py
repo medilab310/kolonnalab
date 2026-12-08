@@ -8257,6 +8257,7 @@ def _os_shell(body: str, msg: str = "", err: bool = False, title: str = "Out Lab
             + tl("pending", "Pending Reports", "fa-hourglass-half", counts.get("Sent", 0))
             + tl("done", "Received", "fa-circle-check", counts.get("Received", 0))
             + tl("summary", "Summary &amp; Payments", "fa-scale-balanced")
+            + tl("labs", "Out Labs", "fa-flask")
             + '</div>')
     banner = f'<div class="adm-msg{" err" if err else ""}">{esc(msg)}</div>' if msg else ""
     return HTMLResponse(
@@ -8276,7 +8277,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
     denied = _os_denied(request)
     if denied:
         return denied
-    tab = tab if tab in ("patients", "pending", "done", "summary") else "patients"
+    tab = tab if tab in ("patients", "pending", "done", "summary", "labs") else "patients"
     q = (q or "").strip()
     esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
     me = get_current_user(request).get("username") or ""
@@ -8381,6 +8382,43 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
                 '<th>Patient</th><th>Test</th><th>Out Lab</th><th>Sent</th><th>Received</th><th>Received by</th><th></th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></div></div>')
 
+    # ------------------------------------------------------------ OUT LABS
+    elif tab == "labs":
+        cursor.execute("SELECT out_lab_id, COUNT(*) FROM outsource_orders GROUP BY out_lab_id")
+        n_orders = {r[0]: r[1] for r in cursor.fetchall()}
+        cursor.execute("SELECT out_lab_id, COUNT(*) FROM outsource_payments GROUP BY out_lab_id")
+        n_pay = {r[0]: r[1] for r in cursor.fetchall()}
+        lrows = ""
+        for l in labs:
+            lid = l["id"]
+            used = (n_orders.get(lid, 0) or 0) + (n_pay.get(lid, 0) or 0)
+            dis = ' disabled title="Has tests or payments recorded"' if used else ""
+            lrows += (
+                f'<tr><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required></td>'
+                f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"></td>'
+                f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
+                f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
+                f'<td class="adm-n">{n_orders.get(lid, 0)}</td>'
+                f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>'
+                f'<button class="adm-btn sm del" form="ld{lid}"{dis} onclick="return confirm(\'Delete this out lab?\')">Delete</button>'
+                f'<form id="lu{lid}" method="post" action="/outsource/lab-update/{lid}"></form>'
+                f'<form id="ld{lid}" method="post" action="/outsource/lab-delete/{lid}"></form></div></td></tr>')
+        if not lrows:
+            lrows = '<tr><td colspan="6" class="adm-empty">No out labs yet. Add your first one above.</td></tr>'
+        body = (
+            '<div class="adm-card"><h3>Add Out Lab</h3>'
+            '<form action="/outsource/lab-add" method="post" class="adm-add">'
+            '<div><label>Lab Name</label><input type="text" name="name" required placeholder="e.g. Asiri Central Lab"></div>'
+            '<div><label>Our commission %</label><input type="number" step="0.01" min="0" max="100" name="commission_pct" value="0" required></div>'
+            '<div><label>Phone</label><input type="text" name="phone"></div>'
+            '<div><label>Notes</label><input type="text" name="notes" placeholder="Courier, contact person..."></div>'
+            '<div><button class="adm-btn" type="submit">+ Add Lab</button></div></form></div>'
+            '<div class="adm-card"><h3>Out Labs</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Name</th><th>Our commission %</th><th>Phone</th><th>Notes</th><th style="text-align:center;">Tests sent</th><th>Action</th></tr></thead>'
+            f'<tbody>{lrows}</tbody></table></div>'
+            '<p class="os-sub" style="margin-top:8px;">Edit a row and press Save. A lab that already has tests or payments cannot be deleted. '
+            'Changing the % only affects tests sent from now on.</p></div>')
+
     # ------------------------------------------------------------ SUMMARY
     else:
         cursor.execute(
@@ -8442,22 +8480,6 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
                     '<th class="adm-num">Bill price</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th></tr></thead>'
                     f'<tbody>{srows}</tbody></table></div></div>')
 
-        lrows = ""
-        for l in labs:
-            lid = l["id"]
-            dis = ' disabled title="In use"' if (n_orders.get(lid, 0) or paid.get(lid)) else ""
-            lrows += (
-                f'<tr><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required></td>'
-                f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"></td>'
-                f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
-                f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
-                f'<td><div class="adm-act"><button class="adm-btn sm" form="lu{lid}">Save</button>'
-                f'<button class="adm-btn sm del" form="ld{lid}"{dis} onclick="return confirm(\'Delete this out lab?\')">Delete</button>'
-                f'<form id="lu{lid}" method="post" action="/outsource/lab-update/{lid}"></form>'
-                f'<form id="ld{lid}" method="post" action="/outsource/lab-delete/{lid}"></form></div></td></tr>')
-        if not lrows:
-            lrows = '<tr><td colspan="5" class="adm-empty">No out labs yet.</td></tr>'
-
         body = (
             '<div class="os-cards">'
             f'<div class="os-stat"><span>Tests sent out</span><b>{tot_n}</b></div>'
@@ -8480,16 +8502,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             + stmt +
             '<div class="adm-card"><h3>Payment History</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
             '<th>Date</th><th>Out Lab</th><th class="adm-num">Amount</th><th>Note</th><th>By</th><th></th></tr></thead>'
-            f'<tbody>{hist}</tbody></table></div></div>'
-            '<div class="adm-card"><h3>Out Labs</h3>'
-            '<form action="/outsource/lab-add" method="post" class="adm-add" style="margin-bottom:12px;">'
-            '<div><label>Lab Name</label><input type="text" name="name" required placeholder="e.g. Asiri Central Lab"></div>'
-            '<div><label>Our commission %</label><input type="number" step="0.01" min="0" max="100" name="commission_pct" value="0" required></div>'
-            '<div><label>Phone</label><input type="text" name="phone"></div>'
-            '<div><label>Notes</label><input type="text" name="notes"></div>'
-            '<div><button class="adm-btn" type="submit">+ Add Lab</button></div></form>'
-            '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Name</th><th>Our commission %</th><th>Phone</th><th>Notes</th><th>Action</th></tr></thead>'
-            f'<tbody>{lrows}</tbody></table></div></div>')
+            f'<tbody>{hist}</tbody></table></div></div>')
 
     conn.close()
     return _os_shell(body, msg, bool(err), tab=tab, counts=counts)
@@ -8569,7 +8582,7 @@ def outsource_patient(request: Request, pid: int, msg: str = "", err: int = 0):
     elif not can_send:
         bill = '<div class="os-bill"><h3>Out Lab Bill</h3><div class="os-sub">All tests of this patient are already sent out.</div></div>'
     elif not labs:
-        bill = '<div class="os-bill"><div class="adm-msg err" style="margin:0;">Add an out lab first (Summary &amp; Payments tab).</div></div>'
+        bill = '<div class="os-bill"><div class="adm-msg err" style="margin:0;">Add an out lab first (Out Labs tab).</div></div>'
     else:
         bill = (
             '<div class="os-bill"><h3>Out Lab Bill</h3>'
@@ -8734,19 +8747,19 @@ def outsource_lab_add(request: Request, name: str = Form(""), phone: str = Form(
         return denied
     name = _adm_clean(name)
     if not name:
-        return _os_back("summary", "Lab name is required.", True)
+        return _os_back("labs", "Lab name is required.", True)
     conn = get_db_connection()
     cursor = conn.cursor()
     _ensure_outsource_tables(cursor)
     cursor.execute("SELECT 1 FROM out_labs WHERE LOWER(name) = LOWER(?)", (name,))
     if cursor.fetchone():
         conn.close()
-        return _os_back("summary", "That lab already exists.", True)
+        return _os_back("labs", "That lab already exists.", True)
     cursor.execute("INSERT INTO out_labs (name, phone, notes, commission_pct) VALUES (?, ?, ?, ?)",
                    (name, _adm_clean(phone), _adm_clean(notes), min(100.0, _os_float(commission_pct))))
     conn.commit()
     conn.close()
-    return _os_back("summary", "Out lab added.")
+    return _os_back("labs", "Out lab added.")
 
 
 @app.post("/outsource/lab-update/{lab_id}")
@@ -8756,18 +8769,18 @@ def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), ph
         return denied
     name = _adm_clean(name)
     if not name:
-        return _os_back("summary", "Lab name is required.", True)
+        return _os_back("labs", "Lab name is required.", True)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT 1 FROM out_labs WHERE LOWER(name) = LOWER(?) AND id != ?", (name, lab_id))
     if cursor.fetchone():
         conn.close()
-        return _os_back("summary", "Another lab already uses that name.", True)
+        return _os_back("labs", "Another lab already uses that name.", True)
     cursor.execute("UPDATE out_labs SET name = ?, phone = ?, notes = ?, commission_pct = ? WHERE id = ?",
                    (name, _adm_clean(phone), _adm_clean(notes), min(100.0, _os_float(commission_pct)), lab_id))
     conn.commit()
     conn.close()
-    return _os_back("summary", "Out lab updated. New sends use the new %; tests already sent keep their amounts.")
+    return _os_back("labs", "Out lab updated. New sends use the new %; tests already sent keep their amounts.")
 
 
 @app.post("/outsource/lab-delete/{lab_id}")
@@ -8782,11 +8795,11 @@ def outsource_lab_delete(request: Request, lab_id: int):
         (lab_id, lab_id))
     if (cursor.fetchone()[0] or 0) > 0:
         conn.close()
-        return _os_back("summary", "This lab has tests or payments recorded and cannot be deleted.", True)
+        return _os_back("labs", "This lab has tests or payments recorded and cannot be deleted.", True)
     cursor.execute("DELETE FROM out_labs WHERE id = ?", (lab_id,))
     conn.commit()
     conn.close()
-    return _os_back("summary", "Out lab deleted.")
+    return _os_back("labs", "Out lab deleted.")
 
 
 # ----------------------------------------------------------- payments
