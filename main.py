@@ -2653,6 +2653,94 @@ def parse_optional_float(x: str):
 # -------------------------------------------------------------
 # DATABASE INITIALIZATION (ටේබල්ස් මැකීයාමෙන් තොරව සුරක්ෂිතව සෑදීම)
 # -------------------------------------------------------------
+# -------------------------------------------------------------
+# Standard Department / Specimen lists
+# Departments and specimens used to be free text on every test, so
+# "Haematology" / "Hematology" / "haematology " became separate entries.
+# They now come from a managed list (test_lookups). tests.department and
+# tests.specimen stay plain text, so reports, price lists and old data keep
+# working exactly as before.
+# -------------------------------------------------------------
+_LOOKUP_KINDS = {"department": "Department", "specimen": "Specimen"}
+_LOOKUP_ALIASES = {"department": {"hematology": "Haematology"}, "specimen": {}}
+
+
+def _lk_norm(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _lk_ensure_table(cursor):
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS test_lookups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            code TEXT DEFAULT '',
+            sort_order INTEGER DEFAULT 0,
+            UNIQUE(kind, name COLLATE NOCASE)
+        )
+    """)
+
+
+def _lk_canon(cursor, kind, value, create=True) -> str:
+    """The standard spelling for a typed/stored value (adds it to the list if new)."""
+    n = _lk_norm(value)
+    if not n:
+        return ""
+    n = _LOOKUP_ALIASES.get(kind, {}).get(n.lower(), n)
+    cursor.execute("SELECT name FROM test_lookups WHERE kind = ? AND name = ? COLLATE NOCASE", (kind, n))
+    row = cursor.fetchone()
+    if row:
+        return row[0]
+    if create:
+        cursor.execute("INSERT INTO test_lookups (kind, name) VALUES (?, ?)", (kind, n))
+    return n
+
+
+def _lk_resolve(cursor, kind, chosen, new_text) -> str:
+    """Value for a form that has a dropdown + an '+ Add new' text box."""
+    chosen = str(chosen or "").strip()
+    new_text = _lk_norm(new_text)
+    if chosen == "__new__" or (not chosen and new_text):
+        return _lk_canon(cursor, kind, new_text)
+    return _lk_canon(cursor, kind, chosen)
+
+
+def _lk_sync(cursor):
+    """Make tests.department / tests.specimen match the standard list
+    (case, spaces, Hematology->Haematology) and add anything missing to the list."""
+    _lk_ensure_table(cursor)
+    for kind in _LOOKUP_KINDS:
+        cursor.execute(
+            f"SELECT {kind}, COUNT(*) FROM tests WHERE {kind} IS NOT NULL AND TRIM({kind}) != '' GROUP BY {kind}")
+        for raw, _n in cursor.fetchall():
+            canon = _lk_canon(cursor, kind, raw)
+            if canon and canon != raw:
+                cursor.execute(f"UPDATE tests SET {kind} = ? WHERE {kind} = ?", (canon, raw))
+
+
+def _lk_select_html(cursor, kind, current, field_name) -> str:
+    """Dropdown of the standard list + '+ Add new...' (shows a text box)."""
+    cursor.execute("SELECT name FROM test_lookups WHERE kind = ? ORDER BY sort_order, LOWER(name)", (kind,))
+    names = [r[0] for r in cursor.fetchall()]
+    cur = _lk_canon(cursor, kind, current, create=False)
+    if cur and cur not in names:
+        names.append(cur)
+    label = _LOOKUP_KINDS.get(kind, kind).lower()
+    opts = f'<option value="">-- Select {html.escape(label)} --</option>'
+    for n in names:
+        opts += f'<option value="{html.escape(n, quote=True)}"{" selected" if n == cur else ""}>{html.escape(n)}</option>'
+    opts += '<option value="__new__">+ Add new ' + html.escape(label) + '...</option>'
+    return (
+        '<div style="flex:1; min-width:0;">'
+        f'<select name="{field_name}" style="width:100%;" onchange="var i=this.parentNode.querySelector(\'.lk-new\');'
+        f'i.style.display=(this.value===\'__new__\')?\'block\':\'none\';if(this.value===\'__new__\')i.focus();">{opts}</select>'
+        f'<input type="text" name="{field_name}_new" class="lk-new" placeholder="New {html.escape(label)} name" '
+        'style="display:none; width:100%; margin-top:6px;" autocomplete="off">'
+        '</div>'
+    )
+
+
 def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -3217,6 +3305,11 @@ def init_db():
 
     _ensure_package_tables(cursor)
     _ensure_billing_tables(cursor)
+
+    try:
+        _lk_sync(cursor)
+    except Exception as exc:  # never let this block start-up
+        print("lookup sync skipped:", exc)
 
     conn.commit()
     conn.close()
@@ -7968,6 +8061,177 @@ def patient_tests(patient_id: int = None, selected_patient_id: int = None):
 # -----------------------------
 # 4. MANAGE TEST CATEGORIES & TEMPLATES
 # -----------------------------
+@app.get("/manage-lookups", response_class=HTMLResponse)
+def manage_lookups(request: Request, msg: str = ""):
+    current_user = get_current_user(request)
+    if not user_has_access(current_user, "manage_tests"):
+        return render_locked_page("Manage Tests")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _lk_ensure_table(cursor)
+    _lk_sync(cursor)
+    conn.commit()
+
+    sections = ""
+    for kind, label in _LOOKUP_KINDS.items():
+        cursor.execute(
+            f"SELECT LOWER(TRIM({kind})), COUNT(*) FROM tests WHERE {kind} IS NOT NULL AND TRIM({kind}) != '' GROUP BY LOWER(TRIM({kind}))")
+        counts = {r[0]: r[1] for r in cursor.fetchall()}
+        cursor.execute("SELECT id, name, COALESCE(code, '') FROM test_lookups WHERE kind = ? ORDER BY sort_order, LOWER(name)", (kind,))
+        rows = cursor.fetchall()
+        body = ""
+        for r in rows:
+            rid, name, code = r[0], r[1], r[2]
+            n = counts.get(name.lower(), 0)
+            others = "".join(
+                f'<option value="{o[0]}">{html.escape(o[1])}</option>' for o in rows if o[0] != rid)
+            merge_form = (
+                f'<form method="post" action="/lookups/merge" class="lk-inline" onsubmit="return confirm(\'Move all {n} test(s) to the selected {html.escape(label.lower())} and remove this one?\')">'
+                f'<input type="hidden" name="id" value="{rid}"><select name="into_id" required><option value="">Merge into...</option>{others}</select>'
+                '<button class="lk-btn">Merge</button></form>') if others else ""
+            delete_form = (
+                f'<form method="post" action="/lookups/delete" class="lk-inline" onsubmit="return confirm(\'Delete this {html.escape(label.lower())}?\')">'
+                f'<input type="hidden" name="id" value="{rid}"><button class="lk-btn lk-del">Delete</button></form>') if n == 0 else ""
+            body += (
+                '<tr>'
+                f'<td><form method="post" action="/lookups/rename" class="lk-inline"><input type="hidden" name="id" value="{rid}">'
+                f'<input type="text" name="new_name" value="{html.escape(name, quote=True)}" required>'
+                f'<input type="text" name="code" value="{html.escape(code, quote=True)}" placeholder="Code" class="lk-code">'
+                '<button class="lk-btn lk-save">Save</button></form></td>'
+                f'<td class="lk-n">{n}</td><td>{merge_form}</td><td>{delete_form}</td></tr>')
+        if not body:
+            body = '<tr><td colspan="4" style="color:#64748b;">Nothing here yet.</td></tr>'
+        sections += (
+            f'<div class="lk-card"><h3>{html.escape(label)}s</h3>'
+            '<table class="lk-table"><thead><tr><th>Name &amp; code</th><th>Tests</th><th>Merge duplicate</th><th></th></tr></thead>'
+            f'<tbody>{body}</tbody></table>'
+            f'<form method="post" action="/lookups/add" class="lk-inline lk-add"><input type="hidden" name="kind" value="{kind}">'
+            f'<input type="text" name="name" placeholder="New {html.escape(label.lower())} name" required>'
+            '<input type="text" name="code" placeholder="Code (optional)" class="lk-code">'
+            '<button class="lk-btn lk-save">+ Add</button></form></div>')
+    conn.close()
+
+    banner = f'<div class="lk-msg">{html.escape(msg)}</div>' if msg else ""
+    return HTMLResponse(f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>Departments and Specimens</title>
+<style>
+.lk-wrap {{ max-width: 1000px; }}
+.lk-msg {{ background:#e8f5e9; color:#166534; border:1px solid #bbf7d0; padding:8px 12px; border-radius:8px; margin-bottom:12px; font-weight:600; font-size:13px; }}
+.lk-note {{ color:#64748b; font-size:13px; margin:0 0 14px; }}
+.lk-grid {{ display:grid; grid-template-columns: minmax(0,1fr); gap:16px; }}
+.lk-card {{ background:#fff; border:1px solid #e3eaf6; border-radius:12px; padding:14px 16px; box-shadow:0 2px 10px rgba(13,71,161,.06); }}
+.lk-card h3 {{ margin:0 0 10px; color:#0d47a1; font-size:16px; }}
+.lk-table {{ width:100%; border-collapse:collapse; font-size:13px; }}
+.lk-table th {{ text-align:left; background:#0d47a1; color:#fff; padding:7px 8px; font-size:12px; }}
+.lk-table td {{ padding:6px 8px; border-bottom:1px solid #eef2f8; vertical-align:middle; }}
+.lk-n {{ text-align:center; font-weight:700; color:#0d47a1; }}
+.lk-inline {{ display:flex; gap:6px; align-items:center; margin:0; }}
+.lk-inline input[type=text], .lk-inline select {{ height:32px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:13px; box-sizing:border-box; min-width:0; }}
+.lk-inline input[name=new_name], .lk-inline input[name=name] {{ flex:1; }}
+.lk-code {{ width:80px; flex:none; }}
+.lk-btn {{ height:32px; padding:0 12px; border:1px solid #cbd5e1; background:#f1f5f9; color:#334155; border-radius:7px; font-weight:700; font-size:12px; cursor:pointer; }}
+.lk-save {{ background:#0d47a1; color:#fff; border-color:#0d47a1; }}
+.lk-del {{ background:#fff; color:#b91c1c; border-color:#fecaca; }}
+.lk-add {{ margin-top:12px; padding-top:12px; border-top:1px dashed #dbe4ef; }}
+</style></head><body>
+<div class="lk-wrap">
+<a href="/manage-tests" class="back-link">&larr; Back to Test Categories</a>
+<h2>Departments and Specimens</h2>
+{banner}
+<p class="lk-note">These lists feed the dropdowns on the Create / Edit Test Category forms. Rename or merge a duplicate here and every test using it is updated in one go.</p>
+<div class="lk-grid">{sections}</div>
+</div>
+</body></html>""")
+
+
+def _lk_back(msg: str):
+    return RedirectResponse(url="/manage-lookups?msg=" + quote(msg), status_code=303)
+
+
+def _lk_guard(request: Request):
+    return user_has_access(get_current_user(request), "manage_tests")
+
+
+@app.post("/lookups/add")
+def lookups_add(request: Request, kind: str = Form(...), name: str = Form(...), code: str = Form("")):
+    if not _lk_guard(request):
+        return render_locked_page("Manage Tests")
+    if kind not in _LOOKUP_KINDS:
+        return _lk_back("Unknown list.")
+    conn = get_db_connection(); cursor = conn.cursor()
+    _lk_ensure_table(cursor)
+    canon = _lk_canon(cursor, kind, name)
+    if canon and _lk_norm(code):
+        cursor.execute("UPDATE test_lookups SET code = ? WHERE kind = ? AND name = ? COLLATE NOCASE", (_lk_norm(code)[:12].upper(), kind, canon))
+    conn.commit(); conn.close()
+    return _lk_back(f"Saved: {canon}" if canon else "Name is required.")
+
+
+def _lk_move_tests(cursor, kind, old_name, new_name):
+    cursor.execute(f"UPDATE tests SET {kind} = ? WHERE LOWER(TRIM({kind})) = LOWER(?)", (new_name, _lk_norm(old_name)))
+
+
+@app.post("/lookups/rename")
+def lookups_rename(request: Request, id: int = Form(...), new_name: str = Form(...), code: str = Form("")):
+    if not _lk_guard(request):
+        return render_locked_page("Manage Tests")
+    conn = get_db_connection(); cursor = conn.cursor()
+    cursor.execute("SELECT kind, name FROM test_lookups WHERE id = ?", (id,))
+    row = cursor.fetchone()
+    new_name = _lk_norm(new_name)
+    if not row or not new_name:
+        conn.close(); return _lk_back("Nothing changed.")
+    kind, old = row[0], row[1]
+    cursor.execute("SELECT id, name FROM test_lookups WHERE kind = ? AND name = ? COLLATE NOCASE AND id <> ?", (kind, new_name, id))
+    clash = cursor.fetchone()
+    if clash:
+        # Renaming onto an existing entry = merging into it.
+        _lk_move_tests(cursor, kind, old, clash[1])
+        cursor.execute("DELETE FROM test_lookups WHERE id = ?", (id,))
+        msg = f"Merged '{old}' into '{clash[1]}'."
+    else:
+        cursor.execute("UPDATE test_lookups SET name = ?, code = ? WHERE id = ?", (new_name, _lk_norm(code)[:12].upper(), id))
+        if new_name != old:
+            _lk_move_tests(cursor, kind, old, new_name)
+        msg = f"Saved: {new_name}"
+    conn.commit(); conn.close()
+    return _lk_back(msg)
+
+
+@app.post("/lookups/merge")
+def lookups_merge(request: Request, id: int = Form(...), into_id: int = Form(...)):
+    if not _lk_guard(request):
+        return render_locked_page("Manage Tests")
+    conn = get_db_connection(); cursor = conn.cursor()
+    cursor.execute("SELECT kind, name FROM test_lookups WHERE id = ?", (id,))
+    a = cursor.fetchone()
+    cursor.execute("SELECT kind, name FROM test_lookups WHERE id = ?", (into_id,))
+    b = cursor.fetchone()
+    if not a or not b or a[0] != b[0] or id == into_id:
+        conn.close(); return _lk_back("Nothing changed.")
+    _lk_move_tests(cursor, a[0], a[1], b[1])
+    cursor.execute("DELETE FROM test_lookups WHERE id = ?", (id,))
+    conn.commit(); conn.close()
+    return _lk_back(f"Merged '{a[1]}' into '{b[1]}'.")
+
+
+@app.post("/lookups/delete")
+def lookups_delete(request: Request, id: int = Form(...)):
+    if not _lk_guard(request):
+        return render_locked_page("Manage Tests")
+    conn = get_db_connection(); cursor = conn.cursor()
+    cursor.execute("SELECT kind, name FROM test_lookups WHERE id = ?", (id,))
+    row = cursor.fetchone()
+    if row:
+        cursor.execute(f"SELECT COUNT(*) FROM tests WHERE LOWER(TRIM({row[0]})) = LOWER(?)", (_lk_norm(row[1]),))
+        if cursor.fetchone()[0] == 0:
+            cursor.execute("DELETE FROM test_lookups WHERE id = ?", (id,))
+            conn.commit(); conn.close()
+            return _lk_back(f"Deleted: {row[1]}")
+    conn.close()
+    return _lk_back("Cannot delete: it is still used by tests.")
+
+
 @app.get("/manage-tests", response_class=HTMLResponse)
 def manage_tests(request: Request, dept: str = ""):
     current_user = get_current_user(request)
@@ -7996,12 +8260,13 @@ def manage_tests(request: Request, dept: str = ""):
     except sqlite3.OperationalError:
         pass
 
+    _lk_ensure_table(cursor)
     # Fetch unique departments for filter tabs
     cursor.execute("SELECT DISTINCT department FROM tests WHERE department IS NOT NULL AND department != ''")
     depts = [row[0] for row in cursor.fetchall()]
 
     if dept:
-        cursor.execute("SELECT id, test_name, price, department, specimen, test_code FROM tests WHERE department = ?", (dept,))
+        cursor.execute("SELECT id, test_name, price, department, specimen, test_code FROM tests WHERE LOWER(department) = LOWER(?)", (dept,))
     else:
         cursor.execute("SELECT id, test_name, price, department, specimen, test_code FROM tests")
     
@@ -8153,7 +8418,7 @@ def manage_tests(request: Request, dept: str = ""):
                 <a href="/dashboard" class="back-link" style="margin-bottom:0;">← Back to Dashboard</a>
             </div>
             
-            <h2 style="margin-top:15px;">Test Categories List</h2>
+            <h2 style="margin-top:15px;">Test Categories List <a href="/manage-lookups" class="tx-link" style="float:right; font-size:12px;"><i class="fa-solid fa-list-check"></i> Manage Departments &amp; Specimens</a></h2>
 
             <div class="dept-filters">
                 {dept_tabs}
@@ -8170,9 +8435,9 @@ def manage_tests(request: Request, dept: str = ""):
                     <input type="text" name="test_name" placeholder="Test Category Name (Required)" required style="flex: 2;">
                     <input type="number" step="0.01" name="price" placeholder="Price (Rs)" style="flex: 1;">
                 </div>
-                <div class="row-inputs">
-                    <input type="text" name="department" placeholder="Department (e.g. Biochemistry)">
-                    <input type="text" name="specimen" placeholder="Specimen (e.g. Blood, Urine)">
+                <div class="row-inputs" style="align-items:flex-start;">
+                    {_lk_select_html(cursor, "department", "", "department")}
+                    {_lk_select_html(cursor, "specimen", "", "specimen")}
                 </div>
                 <label style="display:flex;align-items:center;gap:8px;margin:8px 0 12px;font-size:13px;font-weight:700;color:#0f4c81;">
                     <input type="checkbox" name="show_fia_graph" value="1" style="width:18px;height:18px;">
@@ -8367,7 +8632,7 @@ def seed_standard_tests_and_parameters():
                 cursor.execute("""
                     INSERT INTO tests (test_name, price, department, specimen, test_code)
                     VALUES (?, ?, ?, ?, ?)
-                """, (item["name"], item["price"], item["dept"], item["specimen"], item["code"]))
+                """, (item["name"], item["price"], _lk_canon(cursor, "department", item["dept"]), _lk_canon(cursor, "specimen", item["specimen"]), item["code"]))
                 test_id = cursor.lastrowid
 
             for idx, (p_name, unit, ref, inp_type, def_res, calculated, calc_key) in enumerate(item["params"], 1):
@@ -9150,6 +9415,7 @@ def add_main_test(
     price: float = Form(0.0), 
     department: str = Form(""), 
     specimen: str = Form(""), 
+    department_new: str = Form(""), specimen_new: str = Form(""),
     notes: str = Form(""),
     show_fia_graph: Optional[str] = Form(None),
     align_inv: str = Form("left"),
@@ -9195,7 +9461,7 @@ def add_main_test(
         cursor.execute("""
             INSERT INTO tests (test_code, test_name, price, department, specimen, notes, col_alignments, show_fia_graph) 
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (test_code.upper(), test_name.upper(), price, department, specimen, notes, alignments, 1 if show_fia_graph else 0))
+        """, (test_code.upper(), test_name.upper(), price, _lk_resolve(cursor, "department", department, department_new), _lk_resolve(cursor, "specimen", specimen, specimen_new), notes, alignments, 1 if show_fia_graph else 0))
         conn.commit()
     except sqlite3.IntegrityError:
         pass
@@ -9293,11 +9559,11 @@ def edit_test_category_page(test_id: int):
                     </div>
                     <div>
                         <label>Department:</label>
-                        <input type="text" name="department" value="{department_value}">
+                        {_lk_select_html(cursor, "department", department_value, "department")}
                     </div>
                     <div>
                         <label>Specimen:</label>
-                        <input type="text" name="specimen" value="{specimen_value}">
+                        {_lk_select_html(cursor, "specimen", specimen_value, "specimen")}
                     </div>
                 </div>
                 <div class="form-group">
@@ -9358,6 +9624,7 @@ def update_test_category(
     test_code: str = Form(""),
     test_name: str = Form(...), price: float = Form(0.0), 
     department: str = Form(""), specimen: str = Form(""), notes: str = Form(""),
+    department_new: str = Form(""), specimen_new: str = Form(""),
     show_fia_graph: Optional[str] = Form(None),
     align_inv: str = Form("left"), align_res: str = Form("center"),
     align_flag: str = Form("center"), align_unit: str = Form("left"), align_ref: str = Form("left"),
@@ -9389,7 +9656,7 @@ def update_test_category(
             UPDATE tests 
             SET test_code = ?, test_name = ?, price = ?, department = ?, specimen = ?, notes = ?, col_alignments = ?, show_fia_graph = ?
             WHERE id = ?
-        """, (test_code.upper(), test_name.upper(), price, department, specimen, notes, alignments, 1 if show_fia_graph else 0, test_id))
+        """, (test_code.upper(), test_name.upper(), price, _lk_resolve(cursor, "department", department, department_new), _lk_resolve(cursor, "specimen", specimen, specimen_new), notes, alignments, 1 if show_fia_graph else 0, test_id))
         conn.commit()
     except sqlite3.IntegrityError:
         # test_name is UNIQUE - another category already has this exact
