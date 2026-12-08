@@ -8404,10 +8404,12 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             tog = (f'<button class="adm-btn sm ghost" form="la{lid}">{"Deactivate" if is_act else "Activate"}</button>'
                    f'<form id="la{lid}" method="post" action="/outsource/lab-active/{lid}"></form>')
             row_style = "" if is_act else ' style="opacity:.6"'
+            ro = ' readonly title="Locked - this lab already has tests or payments"' if used else ""
+            lock_note = '<div class="os-sub"><i class="fa-solid fa-lock"></i> name &amp; % locked</div>' if used else ""
             inact_note = "" if is_act else '<div class="os-sub">Inactive - hidden when sending new tests</div>'
             lrows += (
-                f'<tr{row_style}><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required>{inact_note}</td>'
-                f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"></td>'
+                f'<tr{row_style}><td><input type="text" name="name" form="lu{lid}" value="{esc(l["name"])}" required{ro}>{lock_note}{inact_note}</td>'
+                f'<td><input type="number" step="0.01" min="0" max="100" name="commission_pct" form="lu{lid}" value="{float(l.get("commission_pct") or 0):g}" style="width:90px;text-align:right;"{ro}></td>'
                 f'<td><input type="text" name="phone" form="lu{lid}" value="{esc(l.get("phone"))}"></td>'
                 f'<td><input type="text" name="notes" form="lu{lid}" value="{esc(l.get("notes"))}"></td>'
                 f'<td class="adm-n">{n_orders.get(lid, 0)}</td>'
@@ -8428,7 +8430,7 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
             '<div class="adm-card"><h3>Out Labs</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
             '<th>Name</th><th>Our commission %</th><th>Phone</th><th>Notes</th><th style="text-align:center;">Tests sent</th><th>Action</th></tr></thead>'
             f'<tbody>{lrows}</tbody></table></div>'
-            '<p class="os-sub" style="margin-top:8px;">Edit a row and press Save. A lab that already has tests or payments cannot be deleted (its history and balance must stay correct) - press Deactivate to hide it from new sends instead. '
+            '<p class="os-sub" style="margin-top:8px;">Edit a row and press Save. Once a lab has tests or payments, its name and commission % are locked (phone and notes can still be edited) and it cannot be deleted (its history and balance must stay correct) - press Deactivate to hide it from new sends instead. '
             'Changing the % only affects tests sent from now on.</p></div>')
 
     # ------------------------------------------------------------ SUMMARY
@@ -8864,6 +8866,15 @@ def outsource_lab_update(request: Request, lab_id: int, name: str = Form(""), ph
     if cursor.fetchone():
         conn.close()
         return _os_back("labs", "Another lab already uses that name.", True)
+    cursor.execute(
+        "SELECT (SELECT COUNT(*) FROM outsource_orders WHERE out_lab_id = ?) + (SELECT COUNT(*) FROM outsource_payments WHERE out_lab_id = ?)",
+        (lab_id, lab_id))
+    if (cursor.fetchone()[0] or 0) > 0:
+        # name and commission % are locked once the lab has history
+        cursor.execute("UPDATE out_labs SET phone = ?, notes = ? WHERE id = ?", (_adm_clean(phone), _adm_clean(notes), lab_id))
+        conn.commit()
+        conn.close()
+        return _os_back("labs", "Phone and notes saved. Name and commission % are locked because this lab already has tests or payments.")
     cursor.execute("UPDATE out_labs SET name = ?, phone = ?, notes = ?, commission_pct = ? WHERE id = ?",
                    (name, _adm_clean(phone), _adm_clean(notes), min(100.0, _os_float(commission_pct)), lab_id))
     conn.commit()
