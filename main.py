@@ -8273,7 +8273,8 @@ def _os_counts(cursor):
 
 
 @app.get("/outsource", response_class=HTMLResponse)
-def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str = "", only: int = 0, msg: str = "", err: int = 0):
+def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str = "", only: int = 0, msg: str = "", err: int = 0,
+                   period: str = "month", d1: str = "", d2: str = ""):
     denied = _os_denied(request)
     if denied:
         return denied
@@ -8421,37 +8422,108 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
 
     # ------------------------------------------------------------ SUMMARY
     else:
+        from datetime import timedelta
+        today = datetime.now(SRI_LANKA_TZ).date()
+        period = period if period in ("today", "yesterday", "week", "month", "lastmonth", "all", "custom") else "month"
+        if period == "today":
+            f_d, t_d = today, today
+        elif period == "yesterday":
+            f_d = t_d = today - timedelta(days=1)
+        elif period == "week":
+            f_d, t_d = today - timedelta(days=today.weekday()), today
+        elif period == "month":
+            f_d, t_d = today.replace(day=1), today
+        elif period == "lastmonth":
+            t_d = today.replace(day=1) - timedelta(days=1)
+            f_d = t_d.replace(day=1)
+        elif period == "custom":
+            f_d = datetime.strptime(_os_date(d1 or str(today.replace(day=1))), "%Y-%m-%d").date()
+            t_d = datetime.strptime(_os_date(d2 or str(today)), "%Y-%m-%d").date()
+            if t_d < f_d:
+                f_d, t_d = t_d, f_d
+        else:
+            f_d = t_d = None
+        if f_d:
+            rng_o, rng_a = " AND substr(o.sent_at,1,10) BETWEEN ? AND ?", [str(f_d), str(t_d)]
+            rng_p, rng_pa = " AND substr(pm.paid_at,1,10) BETWEEN ? AND ?", [str(f_d), str(t_d)]
+            label = str(f_d) if f_d == t_d else f"{f_d} to {t_d}"
+        else:
+            rng_o = rng_p = ""
+            rng_a = rng_pa = []
+            label = "All time"
+        lab_o, lab_a = (" AND o.out_lab_id = ?", [lab]) if lab else ("", [])
+        lab_p = " AND pm.out_lab_id = ?" if lab else ""
+
+        # per-lab, selected period
         cursor.execute(
-            "SELECT out_lab_id, COUNT(*), COALESCE(SUM(out_price),0), COALESCE(SUM(patient_price),0) FROM outsource_orders "
-            "WHERE status IN ('Sent','Received') GROUP BY out_lab_id")
+            "SELECT o.out_lab_id, COUNT(*), COALESCE(SUM(o.out_price),0), COALESCE(SUM(o.patient_price),0) FROM outsource_orders o "
+            "WHERE o.status IN ('Sent','Received')" + rng_o + lab_o + " GROUP BY o.out_lab_id", rng_a + lab_a)
         agg = {r[0]: (r[1], float(r[2]), float(r[3])) for r in cursor.fetchall()}
+        # payments in period (per lab) and everything ever (for the running balance)
+        cursor.execute(
+            "SELECT pm.out_lab_id, COALESCE(SUM(pm.amount),0) FROM outsource_payments pm WHERE 1=1" + rng_p + lab_p + " GROUP BY pm.out_lab_id",
+            rng_pa + ([lab] if lab else []))
+        paid_rng = {r[0]: float(r[1]) for r in cursor.fetchall()}
         cursor.execute("SELECT out_lab_id, COALESCE(SUM(amount),0) FROM outsource_payments GROUP BY out_lab_id")
-        paid = {r[0]: float(r[1]) for r in cursor.fetchall()}
-        cursor.execute("SELECT out_lab_id, COUNT(*) FROM outsource_orders GROUP BY out_lab_id")
-        n_orders = {r[0]: r[1] for r in cursor.fetchall()}
+        paid_all = {r[0]: float(r[1]) for r in cursor.fetchall()}
+        cursor.execute(
+            "SELECT out_lab_id, COALESCE(SUM(out_price),0) FROM outsource_orders WHERE status IN ('Sent','Received') GROUP BY out_lab_id")
+        pay_all = {r[0]: float(r[1]) for r in cursor.fetchall()}
+
         tot_n = 0
-        tot_pay = tot_paid = tot_bill = 0.0
+        tot_pay = tot_paid = tot_bill = tot_bal = 0.0
         prow = ""
         for l in labs:
+            if lab and l["id"] != lab:
+                continue
             n, pay, bill = agg.get(l["id"], (0, 0.0, 0.0))
-            pd = paid.get(l["id"], 0.0)
-            bal = pay - pd
+            pr = paid_rng.get(l["id"], 0.0)
+            bal = pay_all.get(l["id"], 0.0) - paid_all.get(l["id"], 0.0)
             tot_n += n
             tot_pay += pay
-            tot_paid += pd
+            tot_paid += pr
             tot_bill += bill
+            tot_bal += bal
             prow += (
-                f'<tr><td><b>{esc(l["name"])}</b></td><td class="adm-n">{n}</td>'
+                f'<tr><td><b>{esc(l["name"])}</b><div class="os-sub">{float(l.get("commission_pct") or 0):g}% commission</div></td><td class="adm-n">{n}</td>'
                 f'<td class="adm-num">{_os_money(bill)}</td><td class="adm-num">{_os_money(bill - pay)}</td>'
-                f'<td class="adm-num">{_os_money(pay)}</td><td class="adm-num">{_os_money(pd)}</td>'
-                f'<td class="adm-num"><b style="color:{"#b91c1c" if bal > 0.005 else "#166534"}">{_os_money(bal)}</b></td>'
-                f'<td><a class="adm-btn sm ghost" href="/outsource?tab=summary&lab={l["id"]}#stmt">Statement</a></td></tr>')
+                f'<td class="adm-num">{_os_money(pay)}</td><td class="adm-num">{_os_money(pr)}</td>'
+                f'<td class="adm-num"><b style="color:{"#b91c1c" if bal > 0.005 else "#166534"}">{_os_money(bal)}</b></td></tr>')
         if not prow:
-            prow = '<tr><td colspan="8" class="adm-empty">No out labs yet - add one below.</td></tr>'
+            prow = '<tr><td colspan="7" class="adm-empty">No out labs yet - add one in the Out Labs tab.</td></tr>'
 
+        # test-wise count
         cursor.execute(
-            "SELECT pm.*, l.name AS lab_name FROM outsource_payments pm JOIN out_labs l ON l.id = pm.out_lab_id "
-            + ("WHERE pm.out_lab_id = ? " if lab else "") + "ORDER BY pm.id DESC LIMIT 60", ((lab,) if lab else ()))
+            "SELECT t.test_name, l.name, COUNT(*), COALESCE(SUM(o.patient_price),0), COALESCE(SUM(o.out_price),0) "
+            "FROM outsource_orders o JOIN tests t ON t.id = o.test_id JOIN out_labs l ON l.id = o.out_lab_id "
+            "WHERE o.status IN ('Sent','Received')" + rng_o + lab_o + " GROUP BY o.test_id, o.out_lab_id ORDER BY COUNT(*) DESC, t.test_name LIMIT 300",
+            rng_a + lab_a)
+        trows = ""
+        for r in cursor.fetchall():
+            trows += (f'<tr><td><b>{esc(r[0])}</b></td><td>{esc(r[1])}</td><td class="adm-n">{r[2]}</td>'
+                      f'<td class="adm-num">{_os_money(r[3])}</td><td class="adm-num">{_os_money(float(r[3]) - float(r[4]))}</td>'
+                      f'<td class="adm-num">{_os_money(r[4])}</td></tr>')
+        if not trows:
+            trows = '<tr><td colspan="6" class="adm-empty">No tests were sent out in this period.</td></tr>'
+
+        # detail list
+        cursor.execute(
+            _OS_ORDER_SQL + "WHERE o.status IN ('Sent','Received')" + rng_o + lab_o + " ORDER BY o.sent_at DESC, o.id DESC LIMIT 300", rng_a + lab_a)
+        srows = ""
+        for r in [dict(x) for x in cursor.fetchall()]:
+            srows += (f'<tr><td>{esc(str(r.get("sent_at") or "")[:10])}</td><td>{_os_pat_cell(r, esc)}</td><td>{esc(r["test_name"])}</td>'
+                      f'<td>{esc(r["lab_name"])}</td>'
+                      f'<td><span class="os-pill {"g" if r["status"] == "Received" else "w"}">{"Received" if r["status"] == "Received" else "Pending"}</span></td>'
+                      f'<td class="adm-num">{_os_money(r["patient_price"])}</td>'
+                      f'<td class="adm-num">{_os_money(float(r["patient_price"] or 0) - float(r["out_price"] or 0))}</td>'
+                      f'<td class="adm-num">{_os_money(r["out_price"])}</td></tr>')
+        if not srows:
+            srows = '<tr><td colspan="8" class="adm-empty">Nothing in this period.</td></tr>'
+
+        # payments history
+        cursor.execute(
+            "SELECT pm.*, l.name AS lab_name FROM outsource_payments pm JOIN out_labs l ON l.id = pm.out_lab_id WHERE 1=1"
+            + rng_p + lab_p + " ORDER BY pm.id DESC LIMIT 100", rng_pa + ([lab] if lab else []))
         hist = ""
         for pm in [dict(r) for r in cursor.fetchall()]:
             hist += (f'<tr><td>{esc(str(pm.get("paid_at") or "")[:10])}</td><td>{esc(pm["lab_name"])}</td>'
@@ -8459,50 +8531,54 @@ def outsource_page(request: Request, tab: str = "patients", lab: int = 0, q: str
                      f'<td><form method="post" action="/outsource/pay-delete/{pm["id"]}" onsubmit="return confirm(\'Delete this payment entry?\')" style="margin:0;">'
                      f'<button class="adm-btn sm del">Delete</button></form></td></tr>')
         if not hist:
-            hist = '<tr><td colspan="6" class="adm-empty">No payments recorded.</td></tr>'
+            hist = '<tr><td colspan="6" class="adm-empty">No payments in this period.</td></tr>'
 
-        stmt = ""
-        if lab:
-            cursor.execute(_OS_ORDER_SQL + "WHERE o.out_lab_id = ? AND o.status IN ('Sent','Received') ORDER BY o.id DESC LIMIT 500", (lab,))
-            srows = ""
-            for r in [dict(x) for x in cursor.fetchall()]:
-                srows += (f'<tr><td>{_os_pat_cell(r, esc)}</td><td>{esc(r["test_name"])}</td>'
-                          f'<td>{esc(str(r.get("sent_at") or "")[:10])}</td>'
-                          f'<td><span class="os-pill {"g" if r["status"] == "Received" else "w"}">{esc(r["status"])}</span></td>'
-                          f'<td class="adm-num">{_os_money(r["patient_price"])}</td>'
-                          f'<td class="adm-num">{_os_money(float(r["patient_price"] or 0) - float(r["out_price"] or 0))}</td>'
-                          f'<td class="adm-num">{_os_money(r["out_price"])}</td></tr>')
-            if not srows:
-                srows = '<tr><td colspan="7" class="adm-empty">Nothing sent to this lab yet.</td></tr>'
-            lname = next((l["name"] for l in labs if l["id"] == lab), "")
-            stmt = ('<div class="adm-card" id="stmt"><h3>Statement - ' + esc(lname) + '</h3>'
-                    '<div class="os-wrap"><table class="adm-table"><thead><tr><th>Patient</th><th>Test</th><th>Sent</th><th>Report</th>'
-                    '<th class="adm-num">Bill price</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th></tr></thead>'
-                    f'<tbody>{srows}</tbody></table></div></div>')
+        def popt(v, t):
+            return f'<option value="{v}"{" selected" if period == v else ""}>{t}</option>'
+        cust = "" if period == "custom" else ' style="display:none;"'
+        fdv = str(f_d) if f_d else str(today.replace(day=1))
+        tdv = str(t_d) if t_d else str(today)
+        flt = (
+            '<form method="get" action="/outsource" class="os-bar"><input type="hidden" name="tab" value="summary">'
+            f'<div><label>Out Lab</label><select name="lab"><option value="0">All labs</option>{lab_opts}</select></div>'
+            '<div><label>Period</label><select name="period" id="osPer" onchange="document.querySelectorAll(\'.os-cu\').forEach(function(e){e.style.display=this.value===\'custom\'?\'\':\'none\'}.bind(this))">'
+            + popt("today", "Today") + popt("yesterday", "Yesterday") + popt("week", "This week") + popt("month", "This month")
+            + popt("lastmonth", "Last month") + popt("custom", "Custom range") + popt("all", "All time") + '</select></div>'
+            f'<div class="os-cu"{cust}><label>From</label><input type="date" name="d1" value="{fdv}"></div>'
+            f'<div class="os-cu"{cust}><label>To</label><input type="date" name="d2" value="{tdv}"></div>'
+            '<div><button class="adm-btn" type="submit">Show</button></div></form>')
 
+        lname = next((l["name"] for l in labs if l["id"] == lab), "All labs")
         body = (
+            flt +
+            f'<div class="os-sub" style="margin:-4px 0 8px;"><b>{esc(lname)}</b> &middot; {esc(label)} &middot; by date sent</div>'
             '<div class="os-cards">'
             f'<div class="os-stat"><span>Tests sent out</span><b>{tot_n}</b></div>'
             f'<div class="os-stat"><span>Billed to patients</span><b>{_os_money(tot_bill)}</b></div>'
             f'<div class="os-stat"><span>Our commission (in sales)</span><b>{_os_money(tot_bill - tot_pay)}</b></div>'
             f'<div class="os-stat"><span>To pay out labs</span><b>{_os_money(tot_pay)}</b></div>'
-            f'<div class="os-stat"><span>Paid so far</span><b>{_os_money(tot_paid)}</b></div>'
-            f'<div class="os-stat bad"><span>Balance to pay</span><b>{_os_money(tot_pay - tot_paid)}</b></div></div>'
-            '<div class="adm-card"><h3>Balance by Out Lab</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            f'<div class="os-stat"><span>Paid in this period</span><b>{_os_money(tot_paid)}</b></div>'
+            f'<div class="os-stat bad"><span>Balance to pay (all time)</span><b>{_os_money(tot_bal)}</b></div></div>'
+            '<div class="adm-card"><h3>By Out Lab</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
             '<th>Out Lab</th><th style="text-align:center;">Tests</th><th class="adm-num">Billed</th><th class="adm-num">Our commission</th>'
-            '<th class="adm-num">To pay lab</th><th class="adm-num">Paid</th><th class="adm-num">Balance</th><th></th></tr></thead>'
+            '<th class="adm-num">To pay lab</th><th class="adm-num">Paid</th><th class="adm-num">Balance (all time)</th></tr></thead>'
             f'<tbody>{prow}</tbody></table></div>'
-            '<p class="os-sub" style="margin-top:8px;">Counts every test marked as sent. Only the commission is added to Sales &amp; Finance; the "To pay lab" part is not our income.</p></div>'
+            '<p class="os-sub" style="margin-top:8px;">Balance = everything owed to the lab so far minus everything paid so far, so it does not depend on the period. Only the commission is added to Sales &amp; Finance.</p></div>'
+            '<div class="adm-card"><h3>Test-wise count</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Test</th><th>Out Lab</th><th style="text-align:center;">Count</th><th class="adm-num">Billed</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th></tr></thead>'
+            f'<tbody>{trows}</tbody></table></div></div>'
             '<div class="adm-card"><h3>Record a payment to an out lab</h3><form action="/outsource/pay" method="post" class="adm-add">'
             f'<div><label>Out Lab</label><select name="out_lab_id" required><option value="">- Select -</option>{lab_opts}</select></div>'
             '<div><label>Amount</label><input type="number" step="0.01" min="0.01" name="amount" required></div>'
             f'<div><label>Date</label><input type="date" name="paid_at" value="{_os_today()}"></div>'
             '<div><label>Note</label><input type="text" name="note" placeholder="Cash / bank ref..."></div>'
             '<div><button class="adm-btn" type="submit">Save Payment</button></div></form></div>'
-            + stmt +
-            '<div class="adm-card"><h3>Payment History</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<div class="adm-card"><h3>Payments in this period</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
             '<th>Date</th><th>Out Lab</th><th class="adm-num">Amount</th><th>Note</th><th>By</th><th></th></tr></thead>'
-            f'<tbody>{hist}</tbody></table></div></div>')
+            f'<tbody>{hist}</tbody></table></div></div>'
+            '<div class="adm-card"><h3>Tests sent (detail, latest 300)</h3><div class="os-wrap"><table class="adm-table"><thead><tr>'
+            '<th>Sent</th><th>Patient</th><th>Test</th><th>Out Lab</th><th>Report</th><th class="adm-num">Billed</th><th class="adm-num">Our commission</th><th class="adm-num">To pay lab</th></tr></thead>'
+            f'<tbody>{srows}</tbody></table></div></div>')
 
     conn.close()
     return _os_shell(body, msg, bool(err), tab=tab, counts=counts)
