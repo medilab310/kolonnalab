@@ -16074,9 +16074,9 @@ def _render_print_settings_page(s, success_banner):
          F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-left of the page)", -4, 40, 0.5))
     card("fa-arrows-up-down", "Section Position (Up / Down)", "Move each part of the report up or down on its own",
          F("patient_box_shift_y_mm", "Patient Box Up / Down (mm)", "+ moves down, - moves up (patient details box only)", -30, 30, 0.5) +
-         F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up (the test / category title line)", -30, 30, 0.5) +
-         F("table_header_shift_y_mm", "Column Headings Up / Down (mm)", "+ moves down, - moves up (Investigation / Result / Flag / Unit / Reference Range row)", -30, 30, 0.5) +
-         F("table_rows_shift_y_mm", "Test Parameters Up / Down (mm)", "+ moves down, - moves up (parameter names and all result rows)", -30, 30, 0.5))
+         F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up. The category name AND everything below it (column headings, parameters, notes, footer) move together", -30, 30, 0.5) +
+         F("table_header_shift_y_mm", "Column Headings Up / Down (mm)", "Fine-tune only: moves just this row, extra to the category move (Investigation / Result / Flag / Unit / Reference Range row)", -30, 30, 0.5) +
+         F("table_rows_shift_y_mm", "Test Parameters Up / Down (mm)", "Fine-tune only: moves just the rows, extra to the category move (parameter names and all result rows)", -30, 30, 0.5))
     card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
          _ps_toggle(s, "note_show", "Show description box on report", "fa-eye") +
          F("category_note_font_size", "Font Size (px)", "Text and table text inside the box", 6, 20, 1) +
@@ -16941,6 +16941,13 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _v = _ps_shift_mm(_key)
         return f' style="position:relative; top:{_v}mm;"' if _v else ""
 
+    # Test category name: moves WITH everything below it (column headings,
+    # parameters, notes, footer) by changing the title's top margin in normal
+    # flow, so nothing overlaps. Patient box above stays where it is.
+    _title_shift_mm = _ps_shift_mm("test_title_shift_y_mm")
+    _title_margin_style = (
+        f' style="margin-top:{round((12 + _title_shift_mm * 3.7795) if _title_shift_mm > 0 else (_title_shift_mm * 3.7795), 2)}px;"' if _title_shift_mm else ""
+    )
     _hdr_shift_mm = _ps_shift_mm("table_header_shift_y_mm")
     _rows_shift_mm = _ps_shift_mm("table_rows_shift_y_mm")
 
@@ -18098,7 +18105,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 </table>
             </div>
 
-            <div class="test-title-bar"{_ps_shift_style("test_title_shift_y_mm")}>{test_name}</div>
+            <div class="test-title-bar"{_title_margin_style}>{test_name}</div>
 
             <div class="{'fia-inline-row' if show_fia_graph else ''}">
                 <div class="{'fia-table-col' if show_fia_graph else ''}">
