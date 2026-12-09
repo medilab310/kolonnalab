@@ -765,6 +765,11 @@ DEFAULT_PRINT_SETTINGS = {
     "barcode_height_px": 20,
     "printed_on_shift_y_mm": 0,
     "show_mlt_signature_normal": 1,
+    # Move individual report sections up / down (mm, + = down, - = up)
+    "patient_box_shift_y_mm": 0,
+    "test_title_shift_y_mm": 0,
+    "table_header_shift_y_mm": 0,
+    "table_rows_shift_y_mm": 0,
 }
 
 
@@ -792,7 +797,8 @@ def get_print_settings() -> dict:
                    note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
                    note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
                    report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
-                   printed_on_shift_y_mm, show_mlt_signature_normal
+                   printed_on_shift_y_mm, show_mlt_signature_normal,
+                   patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -830,6 +836,8 @@ _PS_NUM_SPEC = {
     "note_padding_px": (0, 20, "i"), "note_line_height": (1.0, 2.0, "f"), "note_table_cell_padding_px": (0, 10, "i"),
     "report_shift_y_mm": (-30, 30, "f1"), "barcode_width_px": (80, 600, "i"), "barcode_height_px": (8, 60, "i"),
     "printed_on_shift_y_mm": (-4, 40, "f1"),
+    "patient_box_shift_y_mm": (-30, 30, "f1"), "test_title_shift_y_mm": (-30, 30, "f1"),
+    "table_header_shift_y_mm": (-30, 30, "f1"), "table_rows_shift_y_mm": (-30, 30, "f1"),
 }
 _PS_BOOL_KEYS = ("default_letterhead", "show_printed_on", "show_mlt_signature", "show_mlt_details", "note_show",
                  "note_bold", "note_border", "show_mlt_signature_normal")
@@ -3193,6 +3201,10 @@ def init_db():
         "ALTER TABLE system_print_settings ADD COLUMN barcode_height_px INTEGER DEFAULT 20",
         "ALTER TABLE system_print_settings ADD COLUMN printed_on_shift_y_mm REAL DEFAULT 0",
         "ALTER TABLE system_print_settings ADD COLUMN show_mlt_signature_normal INTEGER DEFAULT 1",
+        "ALTER TABLE system_print_settings ADD COLUMN patient_box_shift_y_mm REAL DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN test_title_shift_y_mm REAL DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN table_header_shift_y_mm REAL DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN table_rows_shift_y_mm REAL DEFAULT 0",
     ):
         try:
             cursor.execute(_col_sql)
@@ -16060,6 +16072,11 @@ def _render_print_settings_page(s, success_banner):
          F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 600, 5) +
          F("barcode_height_px", "Barcode Height (px)", "Lower = flatter barcode", 8, 60, 1) +
          F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-left of the page)", -4, 40, 0.5))
+    card("fa-arrows-up-down", "Section Position (Up / Down)", "Move each part of the report up or down on its own",
+         F("patient_box_shift_y_mm", "Patient Box Up / Down (mm)", "+ moves down, - moves up (patient details box only)", -30, 30, 0.5) +
+         F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up (the test / category title line)", -30, 30, 0.5) +
+         F("table_header_shift_y_mm", "Column Headings Up / Down (mm)", "+ moves down, - moves up (Investigation / Result / Flag / Unit / Reference Range row)", -30, 30, 0.5) +
+         F("table_rows_shift_y_mm", "Test Parameters Up / Down (mm)", "+ moves down, - moves up (parameter names and all result rows)", -30, 30, 0.5))
     card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
          _ps_toggle(s, "note_show", "Show description box on report", "fa-eye") +
          F("category_note_font_size", "Font Size (px)", "Text and table text inside the box", 6, 20, 1) +
@@ -16313,6 +16330,9 @@ _PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
   [].forEach.call(tb.querySelectorAll('td'),function(c){c.style.padding=rp+'px 3px';});
   [].forEach.call(tb.querySelectorAll('th'),function(c){c.style.padding=rp+'px 3px';c.style.fontSize=hf+'px';});
   var pt=document.getElementById('pv_pt');pt.style.fontSize=pf+'px';
+  pt.style.position='relative';pt.style.top=(num('patient_box_shift_y_mm')*mm)+'px';
+  [].forEach.call(tb.querySelectorAll('thead th'),function(c){c.style.position='relative';c.style.top=(num('table_header_shift_y_mm')*mm)+'px';});
+  [].forEach.call(tb.querySelectorAll('tbody td'),function(c){c.style.position='relative';c.style.top=(num('table_rows_shift_y_mm')*mm)+'px';});
   [].forEach.call(pt.children,function(c){c.style.padding=pp+'px 4px';});
   document.getElementById('pv_ft').style.paddingTop=(num('footer_gap_px')*K)+'px';
   var sg=document.getElementById('pv_sig');
@@ -16458,6 +16478,10 @@ async def print_settings_save(request: Request):
     barcode_height_px = int(_clamp(form_data.get("barcode_height_px"), 8, 60, D["barcode_height_px"]))
     printed_on_shift_y_mm = round(_clamp(form_data.get("printed_on_shift_y_mm"), -4, 40, D["printed_on_shift_y_mm"]), 1)
     show_mlt_signature_normal = 1 if form_data.get("show_mlt_signature_normal") else 0
+    patient_box_shift_y_mm = round(_clamp(form_data.get("patient_box_shift_y_mm"), -30, 30, D["patient_box_shift_y_mm"]), 1)
+    test_title_shift_y_mm = round(_clamp(form_data.get("test_title_shift_y_mm"), -30, 30, D["test_title_shift_y_mm"]), 1)
+    table_header_shift_y_mm = round(_clamp(form_data.get("table_header_shift_y_mm"), -30, 30, D["table_header_shift_y_mm"]), 1)
+    table_rows_shift_y_mm = round(_clamp(form_data.get("table_rows_shift_y_mm"), -30, 30, D["table_rows_shift_y_mm"]), 1)
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -16475,6 +16499,7 @@ async def print_settings_save(request: Request):
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
             printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
+            patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?,
             updated_at = ?
         WHERE id = 1
     """, (row_padding_px, base_font_size_px, header_font_size_px, line_height,
@@ -16489,6 +16514,7 @@ async def print_settings_save(request: Request):
           note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
           report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
           printed_on_shift_y_mm, show_mlt_signature_normal,
+          patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm,
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -16519,6 +16545,7 @@ def print_settings_reset(request: Request):
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
             printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
+            patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?,
             updated_at = ?
         WHERE id = 1
     """, (d["row_padding_px"], d["base_font_size_px"], d["header_font_size_px"],
@@ -16533,6 +16560,7 @@ def print_settings_reset(request: Request):
           d["note_padding_px"], d["note_line_height"], d["note_text_align"], d["note_bold"], d["note_border"], d["note_table_cell_padding_px"],
           d["report_shift_y_mm"], d["report_shift_letterhead"], d["barcode_width_px"], d["barcode_height_px"],
           d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"],
+          d["patient_box_shift_y_mm"], d["test_title_shift_y_mm"], d["table_header_shift_y_mm"], d["table_rows_shift_y_mm"],
           now_colombo().isoformat(timespec="seconds")))
     conn.commit()
     conn.close()
@@ -16895,6 +16923,40 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         f"height: {print_settings['sig_img_height_px']}px !important; "
         f"position: relative;"
     )
+
+    # Per-section up/down moves (Print Layout Settings, mm, + = down).
+    # Everything below emits NOTHING extra when a value is 0, so reports are
+    # byte-for-byte what they were before unless an offset is configured.
+    # Literal mm values on position:relative (block / inner <div>) are used
+    # because browser screen, browser print and WeasyPrint all honour them
+    # (WeasyPrint ignores relative offsets on <thead>/<tr>/<td>/<th> itself).
+    def _ps_shift_mm(_key):
+        try:
+            _v = float(print_settings.get(_key, 0) or 0)
+        except (TypeError, ValueError):
+            _v = 0.0
+        return round(max(-30.0, min(30.0, _v)), 2)
+
+    def _ps_shift_style(_key):
+        _v = _ps_shift_mm(_key)
+        return f' style="position:relative; top:{_v}mm;"' if _v else ""
+
+    _hdr_shift_mm = _ps_shift_mm("table_header_shift_y_mm")
+    _rows_shift_mm = _ps_shift_mm("table_rows_shift_y_mm")
+
+    def _shift_cell(_html):
+        if not _rows_shift_mm:
+            return _html
+        return f'<div style="position:relative; top:{_rows_shift_mm}mm;">{_html}</div>'
+
+    def _hdr_th(_width, _align, _label):
+        if not _hdr_shift_mm:
+            return f'<th style="width:{_width:.2f}%;text-align:{_align};">{_label}</th>'
+        return (
+            f'<th style="width:{_width:.2f}%;text-align:{_align};border:none;padding:0;">'
+            f'<div style="position:relative; top:{_hdr_shift_mm}mm; border-top:1px solid #000; '
+            f'border-bottom:1px solid #000; padding:var(--dynamic-row-padding) 7px;">{_label}</div></th>'
+        )
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -17378,7 +17440,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 if cell_align == "none":
                     continue
                 row_cells.append(
-                    f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;border-bottom:none;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{cell_value}</td>'
+                    f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;border-bottom:none;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{_shift_cell(cell_value)}</td>'
                 )
             rows_html += "<tr>" + "".join(row_cells) + "</tr>"
     elif main_result_val:
@@ -17397,7 +17459,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             if cell_align == "none":
                 continue
             row_cells.append(
-                f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{cell_value}</td>'
+                f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{_shift_cell(cell_value)}</td>'
             )
         rows_html = "<tr>" + "".join(row_cells) + "</tr>"
     else:
@@ -17433,7 +17495,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 if cell_align == "none":
                     continue
                 row_cells.append(
-                    f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;border-bottom:none;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{cell_value}</td>'
+                    f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;border-bottom:none;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{_shift_cell(cell_value)}</td>'
                 )
             return "<tr>" + "".join(row_cells) + "</tr>"
 
@@ -17983,7 +18045,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
 
             {cancelled_report_banner_html}
 
-            <div class="patient-box">
+            <div class="patient-box"{_ps_shift_style("patient_box_shift_y_mm")}>
                 <table class="header-table">
                     <colgroup>
                         <col style="width:12%;">
@@ -18036,18 +18098,18 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 </table>
             </div>
 
-            <div class="test-title-bar">{test_name}</div>
+            <div class="test-title-bar"{_ps_shift_style("test_title_shift_y_mm")}>{test_name}</div>
 
             <div class="{'fia-inline-row' if show_fia_graph else ''}">
                 <div class="{'fia-table-col' if show_fia_graph else ''}">
                     <table class="report-table">
                         <thead>
                             <tr>
-                                {f'<th style="width:{col_widths[0]:.2f}%;text-align:{align_inv};">Investigation</th>' if align_inv != "none" else ""}
-                                {f'<th style="width:{col_widths[1]:.2f}%;text-align:{align_res};">Result</th>' if align_res != "none" else ""}
-                                {f'<th style="width:{col_widths[2]:.2f}%;text-align:{align_flag};">Flag</th>' if align_flag != "none" else ""}
-                                {f'<th style="width:{col_widths[3]:.2f}%;text-align:{align_unit};">Unit</th>' if align_unit != "none" else ""}
-                                {f'<th style="width:{col_widths[4]:.2f}%;text-align:{align_ref};">Reference Range</th>' if align_ref != "none" else ""}
+                                {_hdr_th(col_widths[0], align_inv, "Investigation") if align_inv != "none" else ""}
+                                {_hdr_th(col_widths[1], align_res, "Result") if align_res != "none" else ""}
+                                {_hdr_th(col_widths[2], align_flag, "Flag") if align_flag != "none" else ""}
+                                {_hdr_th(col_widths[3], align_unit, "Unit") if align_unit != "none" else ""}
+                                {_hdr_th(col_widths[4], align_ref, "Reference Range") if align_ref != "none" else ""}
                             </tr>
                         </thead>
                         <tbody>
