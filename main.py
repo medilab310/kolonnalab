@@ -16075,8 +16075,8 @@ def _render_print_settings_page(s, success_banner):
     card("fa-arrows-up-down", "Section Position (Up / Down)", "Move each part of the report up or down on its own",
          F("patient_box_shift_y_mm", "Patient Box Up / Down (mm)", "+ moves down, - moves up (patient details box only)", -30, 30, 0.5) +
          F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up. The category name AND everything below it (column headings, parameters, notes, footer) move together", -30, 30, 0.5) +
-         F("table_header_shift_y_mm", "Column Headings Up / Down (mm)", "Fine-tune only: moves just this row, extra to the category move (Investigation / Result / Flag / Unit / Reference Range row)", -30, 30, 0.5) +
-         F("table_rows_shift_y_mm", "Test Parameters Up / Down (mm)", "Fine-tune only: moves just the rows, extra to the category move (parameter names and all result rows)", -30, 30, 0.5))
+         F("table_header_shift_y_mm", "Column Headings Up / Down (mm)", "+ moves down, - moves up. The column heading row AND everything below it (parameters, notes, footer) move together", -30, 30, 0.5) +
+         F("table_rows_shift_y_mm", "Test Parameters Up / Down (mm)", "+ moves down, - moves up. The parameter rows AND everything below them (notes, footer) move together; the column headings stay", -30, 30, 0.5))
     card("fa-note-sticky", "Description Box", "Test Category description / notes under the results",
          _ps_toggle(s, "note_show", "Show description box on report", "fa-eye") +
          F("category_note_font_size", "Font Size (px)", "Text and table text inside the box", 6, 20, 1) +
@@ -16957,13 +16957,25 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         return f'<div style="position:relative; top:{_rows_shift_mm}mm;">{_html}</div>'
 
     def _hdr_th(_width, _align, _label):
-        if not _hdr_shift_mm:
-            return f'<th style="width:{_width:.2f}%;text-align:{_align};">{_label}</th>'
-        return (
-            f'<th style="width:{_width:.2f}%;text-align:{_align};border:none;padding:0;">'
-            f'<div style="position:relative; top:{_hdr_shift_mm}mm; border-top:1px solid #000; '
-            f'border-bottom:1px solid #000; padding:var(--dynamic-row-padding) 7px;">{_label}</div></th>'
-        )
+        return f'<th style="width:{_width:.2f}%;text-align:{_align};">{_label}</th>'
+
+    # Flow spacers (no overlap, works in browser + WeasyPrint): + pushes down
+    # with a real empty block, - pulls up with a negative margin that collapses
+    # into the neighbouring gap.
+    def _flow_spacer(_mm, _lead=0):
+        if not _mm:
+            return ""
+        _px = round(_mm * 3.7795, 2)
+        if _px > 0:
+            _ml = f"margin-top:-{_lead}px;" if _lead else ""
+            return f'<div style="height:{_px}px;{_ml}"></div>'
+        return f'<div style="height:0;margin-bottom:{_px}px;"></div>'
+
+    # Column headings: heading row + parameters + everything below move together.
+    _hdr_spacer_html = _flow_spacer(_hdr_shift_mm, 3)  # 3 = table margin-top that no longer collapses with the title gap
+    # Parameters: the rows (text moved visually) + everything below move together;
+    # the column heading row stays where it is.
+    _rows_spacer_html = _flow_spacer(_rows_shift_mm)
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -18106,6 +18118,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             </div>
 
             <div class="test-title-bar"{_title_margin_style}>{test_name}</div>
+            {_hdr_spacer_html}
 
             <div class="{'fia-inline-row' if show_fia_graph else ''}">
                 <div class="{'fia-table-col' if show_fia_graph else ''}">
@@ -18127,6 +18140,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 </div>
                 {fia_graph_only_html}
             </div>
+            {_rows_spacer_html}
 
             {("<div class='report-note'><b>Note:</b> " + comment_text + "</div>") if comment_text else ""}
             {test_notes_html}
