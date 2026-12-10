@@ -469,6 +469,11 @@ async def lifespan(app: FastAPI):
 SESSIONS = {}
 _SESSIONS_LOCK = threading.Lock()
 SESSION_TTL_SECONDS = 12 * 3600  # opportunistically pruned after 12h
+# Browser-cookie lifetime = idle timeout. Cookies are refreshed on every
+# authenticated request (see require_server_session), so an active user stays
+# logged in, while closing the browser and coming back after this many seconds
+# of inactivity requires a fresh login. Change the number to tune it.
+COOKIE_IDLE_SECONDS = 30 * 60
 _SESSION_SWEEP_COUNTER = 0
 
 # FAILED_LOGINS keyed by (client_ip, username) -> [first_failure_ts, count]
@@ -1297,7 +1302,24 @@ async def require_server_session(request: Request, call_next):
             )
         return RedirectResponse(url="/login", status_code=303)
 
-    return await call_next(request)
+    response = await call_next(request)
+    # Sliding idle timeout: push the cookie expiry forward on every
+    # authenticated request. Skipped if the route itself already set cookies.
+    try:
+        if not response.headers.getlist("set-cookie"):
+            for _ck in ("username", "role", "permissions", "session_token"):
+                _cv = request.cookies.get(_ck)
+                if _cv is None:
+                    continue
+                if _ck == "session_token":
+                    response.set_cookie(key=_ck, value=_cv, httponly=True,
+                                        samesite="strict", secure=False,
+                                        max_age=COOKIE_IDLE_SECONDS)
+                else:
+                    response.set_cookie(key=_ck, value=_cv, max_age=COOKIE_IDLE_SECONDS)
+    except Exception:
+        pass
+    return response
 
 
 # =============================================================
@@ -2209,9 +2231,9 @@ async def login_post(request: Request):
             # හැමෝම Dashboard එකට යවනවා සහ Cookies සෙට් කරනවා
             resp = RedirectResponse(url="/dashboard", status_code=303)
             _now_ts = time.time()
-            resp.set_cookie(key="username", value=username, max_age=SESSION_TTL_SECONDS)
-            resp.set_cookie(key="role", value=user_role, max_age=SESSION_TTL_SECONDS)
-            resp.set_cookie(key="permissions", value=user_permissions, max_age=SESSION_TTL_SECONDS)
+            resp.set_cookie(key="username", value=username, max_age=COOKIE_IDLE_SECONDS)
+            resp.set_cookie(key="role", value=user_role, max_age=COOKIE_IDLE_SECONDS)
+            resp.set_cookie(key="permissions", value=user_permissions, max_age=COOKIE_IDLE_SECONDS)
             # Additive: clear rate-limit state and create a server-side
             # session. The three legacy cookies above are kept for backwards
             # compatibility with existing JS. The session is also persisted to
@@ -2239,7 +2261,7 @@ async def login_post(request: Request):
                 httponly=True,
                 samesite="strict",
                 secure=False,  # set secure=True under HTTPS
-                max_age=SESSION_TTL_SECONDS,
+                max_age=COOKIE_IDLE_SECONDS,  # idle timeout; refreshed on each request
             )
             return resp
 
