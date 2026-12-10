@@ -10,6 +10,8 @@ import hashlib
 import base64
 import hmac
 import time
+import traceback
+import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
@@ -1939,8 +1941,37 @@ def wrap_page_in_shell(page_html: str, user: dict, path: str, query: str):
 @app.middleware("http")
 async def app_shell_middleware(request: Request, call_next):
     # Added AFTER every other middleware, so it is the outermost one and sees
-    # the finished response of every page.
-    response = await call_next(request)
+    # the finished response of every page. It also records request activity
+    # and uncaught exceptions for the primary administrator's Maintenance view.
+    _monitor_started = time.perf_counter()
+    _monitor_request_id = uuid.uuid4().hex[:20]
+    _monitor_error = None
+    _monitor_traceback = None
+    try:
+        response = await call_next(request)
+    except Exception as _monitor_exc:
+        _monitor_error = _monitor_exc
+        _monitor_traceback = traceback.format_exc()
+        try:
+            _record_system_activity(
+                request, _monitor_request_id, 500,
+                (time.perf_counter() - _monitor_started) * 1000.0,
+                error=_monitor_exc, traceback_text=_monitor_traceback,
+            )
+        except Exception:
+            pass
+        raise
+
+    try:
+        response.headers["X-Request-ID"] = _monitor_request_id
+        _record_system_activity(
+            request, _monitor_request_id, response.status_code,
+            (time.perf_counter() - _monitor_started) * 1000.0,
+        )
+    except Exception:
+        # Monitoring must never interrupt laboratory operations.
+        pass
+
     path = request.url.path
     if request.method != "GET" or response.status_code != 200:
         return response
@@ -1973,10 +2004,9 @@ async def app_shell_middleware(request: Request, call_next):
 
     new_response = StarletteResponse(content=out, status_code=response.status_code)
     new_response.raw_headers = [
-        (k, v) for (k, v) in response.raw_headers if k.lower() != b"content-length"
+        (k, v) for k, v in response.raw_headers if k.lower() != b"content-length"
     ] + [(b"content-length", str(len(out)).encode("ascii"))]
     return new_response
-
 
 
 # 2. Logout Route
@@ -3404,6 +3434,32 @@ def init_db():
         _lk_sync(cursor)
     except Exception as exc:  # never let this block start-up
         print("lookup sync skipped:", exc)
+
+    # Additive admin observability tables. Existing patient, billing, result,
+    # user and settings data are not modified by this migration.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS system_activity_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id TEXT,
+            occurred_at TEXT NOT NULL,
+            username TEXT,
+            role TEXT,
+            method TEXT,
+            path TEXT,
+            endpoint TEXT,
+            status_code INTEGER,
+            duration_ms REAL,
+            ip_address TEXT,
+            user_agent TEXT,
+            event_type TEXT,
+            error_type TEXT,
+            error_message TEXT,
+            traceback_text TEXT
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_system_activity_time ON system_activity_logs(occurred_at)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_system_activity_status ON system_activity_logs(status_code)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_system_activity_user ON system_activity_logs(username)")
 
     conn.commit()
     conn.close()
@@ -16589,6 +16645,185 @@ def print_settings_reset(request: Request):
     return RedirectResponse(url="/print-settings?saved=1", status_code=303)
 
 # -------------------------------------------------------------
+# SYSTEM MONITORING / AUDIT LOGS (primary admin only)
+# -------------------------------------------------------------
+def _record_system_activity(request, request_id, status_code, duration_ms,
+                            error=None, traceback_text=None):
+    """Persist a privacy-conscious request audit row. Form bodies, passwords,
+    patient result values and query-string values are intentionally NOT stored."""
+    try:
+        session = _get_session(request.cookies.get("session_token"))
+        username = (session or {}).get("username") or "anonymous"
+        role = (session or {}).get("role") or ""
+        status_code = int(status_code or 0)
+        if error is not None:
+            event_type = "error"
+            error_type = type(error).__name__[:160]
+            error_message = str(error)[:4000]
+        elif status_code >= 500:
+            event_type = "error"
+            error_type = "HTTPError"
+            error_message = f"HTTP {status_code} returned by {request.method} {request.url.path}"
+        elif status_code >= 400:
+            event_type = "warning"
+            error_type = "HTTPStatus"
+            error_message = f"HTTP {status_code} returned by {request.method} {request.url.path}"
+        else:
+            event_type = "activity"
+            error_type = ""
+            error_message = ""
+
+        route = request.scope.get("route")
+        endpoint = getattr(route, "name", "") or ""
+        forwarded = request.headers.get("x-forwarded-for", "")
+        ip_address = (forwarded.split(",", 1)[0].strip() if forwarded
+                      else (request.client.host if request.client else ""))
+        user_agent = request.headers.get("user-agent", "")[:500]
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("""INSERT INTO system_activity_logs
+                (request_id, occurred_at, username, role, method, path, endpoint,
+                 status_code, duration_ms, ip_address, user_agent, event_type,
+                 error_type, error_message, traceback_text)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (request_id, now_colombo().isoformat(timespec="seconds"),
+                 username[:120], role[:80], request.method[:12], request.url.path[:1000],
+                 endpoint[:180], status_code, round(float(duration_ms or 0), 2),
+                 ip_address[:100], user_agent, event_type, error_type,
+                 error_message, (traceback_text or "")[:30000]))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        # Observability is deliberately best-effort and cannot break LIS work.
+        pass
+
+
+def _monitoring_page_shell(title, content):
+    return HTMLResponse(f"""<!DOCTYPE html><html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{html.escape(title)}</title><style>
+.mon-wrap{{max-width:1250px;margin:22px auto;padding:0 16px;font-family:Segoe UI,Arial,sans-serif;color:#172554}}
+.mon-card{{background:#fff;border:1px solid #e2e8f0;border-radius:13px;padding:18px;margin:14px 0;box-shadow:0 2px 8px rgba(15,23,42,.04)}}
+.mon-head{{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}}
+.mon-title{{font-size:22px;font-weight:800;margin:0;color:#123b68}}.mon-muted{{color:#64748b;font-size:13px}}
+.mon-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}}
+.mon-stat{{padding:14px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc}}
+.mon-stat b{{display:block;font-size:24px;margin-top:4px;color:#0f3d68}}
+.mon-btn{{display:inline-block;background:#0d47a1;color:#fff;text-decoration:none;border:0;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer}}
+.mon-btn.alt{{background:#475569}}.mon-filter{{display:flex;gap:8px;flex-wrap:wrap;align-items:center}}
+.mon-filter input,.mon-filter select{{padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px}}
+.mon-table-wrap{{overflow-x:auto}}table.mon-table{{width:100%;border-collapse:collapse;font-size:13px;min-width:850px}}
+table.mon-table th,table.mon-table td{{padding:10px 9px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}}
+table.mon-table th{{background:#f1f5f9;color:#334155;white-space:nowrap}}
+.mon-pill{{display:inline-block;border-radius:20px;padding:3px 8px;font-size:11px;font-weight:800}}
+.mon-error{{background:#fee2e2;color:#991b1b}}.mon-warning{{background:#fef3c7;color:#92400e}}.mon-activity{{background:#dcfce7;color:#166534}}
+.mon-pre{{white-space:pre-wrap;overflow-wrap:anywhere;background:#0f172a;color:#e2e8f0;padding:14px;border-radius:9px;font:12px/1.5 Consolas,monospace;max-height:520px;overflow:auto}}
+.mon-kv{{display:grid;grid-template-columns:180px 1fr;gap:8px;padding:8px 0;border-bottom:1px solid #e2e8f0;font-size:13px}}
+@media(max-width:600px){{.mon-kv{{grid-template-columns:1fr;gap:2px}}}}
+</style></head><body><div class="mon-wrap">{content}</div></body></html>""")
+
+
+@app.get("/maintenance/monitoring", response_class=HTMLResponse)
+def maintenance_monitoring_page(request: Request, q: str = Query(""), kind: str = Query("all"),
+                               page: int = Query(1, ge=1)):
+    if not _maintenance_admin_ok(request):
+        return render_locked_page("System Monitoring")
+    q = (q or "").strip()[:160]
+    kind = kind if kind in ("all", "error", "warning", "activity") else "all"
+    page_size = 50
+    offset = (page - 1) * page_size
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) AS n FROM system_activity_logs")
+        total = int(cur.fetchone()["n"] or 0)
+        cur.execute("SELECT COUNT(*) AS n FROM system_activity_logs WHERE event_type = 'error'")
+        errors = int(cur.fetchone()["n"] or 0)
+        cur.execute("SELECT COUNT(*) AS n FROM system_activity_logs WHERE event_type = 'warning'")
+        warnings = int(cur.fetchone()["n"] or 0)
+        where = []
+        args = []
+        if kind != "all":
+            where.append("event_type = ?")
+            args.append(kind)
+        if q:
+            like = f"%{q}%"
+            where.append("(username LIKE ? OR path LIKE ? OR error_message LIKE ? OR request_id LIKE ? OR ip_address LIKE ?)")
+            args.extend([like, like, like, like, like])
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        cur.execute("SELECT COUNT(*) AS n FROM system_activity_logs" + clause, tuple(args))
+        filtered = int(cur.fetchone()["n"] or 0)
+        cur.execute("""SELECT id, occurred_at, username, method, path, status_code,
+                       duration_ms, event_type, error_type, error_message, request_id
+                       FROM system_activity_logs""" + clause +
+                    " ORDER BY id DESC LIMIT ? OFFSET ?", tuple(args + [page_size, offset]))
+        logs = cur.fetchall()
+    finally:
+        conn.close()
+
+    rows = "".join(
+        f"""<tr><td>{html.escape(str(x["occurred_at"] or ""))}</td>
+        <td>{html.escape(str(x["username"] or "anonymous"))}</td>
+        <td><b>{html.escape(str(x["method"] or ""))}</b><br>{html.escape(str(x["path"] or ""))}</td>
+        <td><span class="mon-pill mon-{html.escape(str(x["event_type"] or "activity"))}">{html.escape(str(x["status_code"] or ""))} · {html.escape(str(x["event_type"] or ""))}</span></td>
+        <td>{html.escape(str(x["duration_ms"] or 0))} ms</td>
+        <td>{html.escape(str(x["error_type"] or ""))}<br><span class="mon-muted">{html.escape(str(x["error_message"] or "")[:180])}</span></td>
+        <td><a href="/maintenance/monitoring/{int(x['id'])}">Details</a></td></tr>"""
+        for x in logs
+    ) or '<tr><td colspan="7" style="padding:22px;text-align:center;color:#64748b">No matching activity found.</td></tr>'
+    prev_link = f"/maintenance/monitoring?q={quote(q)}&kind={kind}&page={page-1}" if page > 1 else "#"
+    next_link = f"/maintenance/monitoring?q={quote(q)}&kind={kind}&page={page+1}" if offset + page_size < filtered else "#"
+    content = f"""<div class="mon-head"><div><h1 class="mon-title">System Monitoring & Audit Trail</h1>
+    <div class="mon-muted">Primary administrator only · Request history, user activity and server errors</div></div>
+    <a class="mon-btn alt" href="/maintenance">← Maintenance</a></div>
+    <div class="mon-grid mon-card"><div class="mon-stat">All recorded requests<b>{total}</b></div>
+    <div class="mon-stat">Server errors (500+)<b style="color:#b91c1c">{errors}</b></div>
+    <div class="mon-stat">Warnings (400–499)<b style="color:#b45309">{warnings}</b></div>
+    <div class="mon-stat">Current results<b>{filtered}</b></div></div>
+    <div class="mon-card"><form class="mon-filter" method="get" action="/maintenance/monitoring">
+    <input name="q" value="{html.escape(q, quote=True)}" placeholder="Search user, route, error, request ID or IP">
+    <select name="kind"><option value="all" {"selected" if kind=="all" else ""}>All activity</option>
+    <option value="error" {"selected" if kind=="error" else ""}>Errors only</option>
+    <option value="warning" {"selected" if kind=="warning" else ""}>Warnings only</option>
+    <option value="activity" {"selected" if kind=="activity" else ""}>Normal activity</option></select>
+    <button class="mon-btn" type="submit">Filter</button><a class="mon-btn alt" href="/maintenance/monitoring">Reset</a></form></div>
+    <div class="mon-card"><div class="mon-table-wrap"><table class="mon-table"><thead><tr>
+    <th>Time (Sri Lanka)</th><th>User</th><th>Action / Route</th><th>Status</th><th>Duration</th><th>Error summary</th><th>View</th>
+    </tr></thead><tbody>{rows}</tbody></table></div>
+    <div class="mon-head" style="margin-top:14px"><span class="mon-muted">Page {page} · Showing {len(logs)} of {filtered}</span>
+    <div><a class="mon-btn alt" href="{prev_link}">Previous</a> <a class="mon-btn" href="{next_link}">Next</a></div></div></div>
+    <div class="mon-muted">Privacy: request bodies, passwords, patient results and query-string values are not recorded. Error details may contain server-side identifiers; keep this page restricted to the primary admin.</div>"""
+    return _monitoring_page_shell("System Monitoring", content)
+
+
+@app.get("/maintenance/monitoring/{log_id}", response_class=HTMLResponse)
+def maintenance_monitoring_detail(request: Request, log_id: int):
+    if not _maintenance_admin_ok(request):
+        return render_locked_page("System Monitoring")
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM system_activity_logs WHERE id = ? LIMIT 1", (log_id,))
+        item = cur.fetchone()
+    finally:
+        conn.close()
+    if not item:
+        return _monitoring_page_shell("Log not found", '<div class="mon-card">Log entry not found. <a href="/maintenance/monitoring">Back</a></div>')
+    fields = ("request_id", "occurred_at", "username", "role", "method", "path", "endpoint",
+              "status_code", "duration_ms", "ip_address", "user_agent", "event_type",
+              "error_type", "error_message")
+    kv = "".join(f'<div class="mon-kv"><b>{html.escape(k.replace("_", " ").title())}</b><span>{html.escape(str(item[k] or "—"))}</span></div>' for k in fields)
+    trace = html.escape(str(item["traceback_text"] or "No traceback captured for this response."))
+    content = f"""<div class="mon-head"><div><h1 class="mon-title">Activity / Error Details #{log_id}</h1>
+    <div class="mon-muted">Full request metadata and diagnostic traceback when available</div></div>
+    <a class="mon-btn alt" href="/maintenance/monitoring">← Back to logs</a></div>
+    <div class="mon-card">{kv}</div><div class="mon-card"><h3>Exception traceback</h3><pre class="mon-pre">{trace}</pre></div>"""
+    return _monitoring_page_shell("Monitoring Detail", content)
+
+
+# -------------------------------------------------------------
 # MAINTENANCE (primary admin only)
 # -------------------------------------------------------------
 # Patient clean-up tools. Only the primary "admin" account (verified from the
@@ -16681,6 +16916,8 @@ def maintenance_page(request: Request, q: str = Query(""), msg: str = Query(""))
 <div class="mt-wrap"><div class="mt-card">
   <h2>Maintenance</h2>
   <div style="color:#64748b;font-size:13px;">Administrator tools. Visible to the primary admin account only.</div>
+  <div style="margin:14px 0;"><a href="/maintenance/monitoring" style="display:inline-block;background:#0d47a1;color:#fff;text-decoration:none;padding:10px 15px;border-radius:8px;font-weight:700;">
+    <i class="fa-solid fa-shield-halved"></i> System Monitoring &amp; Error Logs</a></div>
   {banner}
   <h3 style="margin:18px 0 0;">Delete Patients</h3>
   <div class="mt-warn"><b>Warning:</b> deleting a patient permanently removes their tests, results, reports,
