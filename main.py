@@ -1708,7 +1708,7 @@ def _shell_can(user: dict, perm, flag) -> bool:
 
 def _shell_active_key(path: str, query: str) -> str:
     q = query or ""
-    if path == "/patients-dashboard" and "tab=cancel_bills" in q:
+    if path == "/patients-dashboard" and ("tab=cancel_bills" in q or "tab=bill_test_management" in q):
         return "cancel"
     if path == "/reports" and "report_type=pricelist" in q:
         return "pricelist"
