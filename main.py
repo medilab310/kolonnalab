@@ -6200,13 +6200,13 @@ def _pd_fmt_dt(raw):
 
 
 def _pd_tabs(active):
-    """The Active Patients / Cancel Bills tab switcher (same links as before)."""
+    """Patients dashboard navigation with the unified Bill & Test Management area."""
     a_on = " is-on" if active == "active" else ""
-    c_on = " is-on" if active == "cancel" else ""
+    m_on = " is-on" if active in ("management", "cancel") else ""
     return (
         '<div class="pd-tabs">'
         f'<a class="pd-tab{a_on}" href="/patients-dashboard"><i class="fa-solid fa-users"></i> Active Patients</a>'
-        f'<a class="pd-tab pd-tab-danger{c_on}" href="/patients-dashboard?tab=cancel_bills"><i class="fa-solid fa-ban"></i> Cancel Bills</a>'
+        f'<a class="pd-tab{m_on}" href="/patients-dashboard?tab=bill_management"><i class="fa-solid fa-file-invoice-dollar"></i> Bill &amp; Test Management</a>'
         '</div>'
     )
 
@@ -6340,6 +6340,137 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     </html>""")
 
 
+def _render_bill_management_tab(request: Request, msg: str = ""):
+    """Unified, theme-aware patient bill/test management screen.
+
+    It reuses the existing billing APIs and the same patient visit/invoice.
+    No duplicate patient, invoice, or sales record is created.
+    """
+    if not _billing_can_manage_tests(request):
+        return render_locked_page("Bill & Test Management")
+    notice = (f'<div class="pd-notice ok"><i class="fa-solid fa-circle-check"></i> {html.escape(msg)}</div>'
+              if msg else "")
+    can_cancel = _billing_can_cancel(request)
+    cancel_tab = ('<button class="pd-bm-tab danger" data-panel="cancel"><i class="fa-solid fa-ban"></i> Cancel Registration</button>'
+                  if can_cancel else '')
+    cancel_panel = ("""<section id="bmPanelCancel" class="pd-bm-panel">
+  <div class="pd-bm-dangerbox"><h3><i class="fa-solid fa-triangle-exclamation"></i> Cancel entire patient registration</h3>
+   <div class="pd-bm-hint">This cancels the whole visit and excludes it from active sales/revenue reports. Existing results, payment history and audit records are retained. If money has been collected, the system records a matching refund.</div>
+  </div>
+  <div class="pd-field"><label for="bmCancelReason">Cancellation Reason (required)</label><textarea id="bmCancelReason" class="pd-bm-textarea" placeholder="Enter the reason for cancelling this registration..."></textarea></div>
+  <button id="bmCancelBtn" class="pd-btn pd-btn-danger" type="button"><i class="fa-solid fa-ban"></i> Cancel Registration &amp; Bill</button>
+ </section>""" if can_cancel else '')
+    return HTMLResponse(content=f"""<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bill &amp; Test Management</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>{_PD_CSS}
+.pd-bm-head{{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}}
+.pd-bm-title{{margin:0;font-size:22px;font-weight:800;color:var(--text)}}
+.pd-bm-search{{position:relative;max-width:680px;width:100%}}
+.pd-filter .pd-field.grow{{position:relative}}
+.pd-bm-results{{display:none;position:absolute;z-index:20;top:100%;left:0;right:0;max-height:280px;overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow)}}
+.pd-bm-result{{padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;align-items:center;color:var(--text)}}
+.pd-bm-result:hover{{background:var(--primary-soft)}}
+.pd-bm-tabs{{display:flex;gap:8px;flex-wrap:wrap}}
+.pd-bm-tab{{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:8px;padding:10px 15px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:8px}}
+.pd-bm-tab.active{{background:var(--primary);border-color:var(--primary);color:#fff}}
+.pd-bm-tab.danger{{border-color:#c62828;color:#c62828}}
+.pd-bm-tab.danger.active{{background:#c62828;color:#fff}}
+.pd-bm-panel{{display:none;gap:12px;flex-direction:column}}
+.pd-bm-panel.active{{display:flex}}
+.pd-bm-summary{{display:none;grid-template-columns:repeat(5,minmax(120px,1fr));gap:10px}}
+.pd-bm-kpi{{background:var(--primary-soft);border:1px solid var(--border);border-radius:8px;padding:11px 13px;min-width:0}}
+.pd-bm-kpi small{{display:block;color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}}
+.pd-bm-kpi b{{display:block;margin-top:4px;color:var(--text);font-size:16px;overflow-wrap:anywhere}}
+.pd-bm-patient{{display:none;padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--card)}}
+.pd-bm-patient strong{{font-size:15px}}
+.pd-bm-list{{display:flex;flex-direction:column;gap:7px}}
+.pd-bm-row{{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)}}
+.pd-bm-row small{{display:block;color:var(--muted);margin-top:3px}}
+.pd-bm-hint{{font-size:12px;color:var(--muted);line-height:1.5}}
+.pd-bm-dangerbox{{border:1px solid rgba(198,40,40,.35);background:rgba(198,40,40,.045);padding:14px;border-radius:8px}}
+.pd-bm-dangerbox h3{{margin:0 0 6px;color:#c62828;font-size:15px}}
+.pd-bm-textarea{{width:100%;min-height:82px;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--text);font:inherit;resize:vertical}}
+.pd-bm-empty{{padding:22px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px}}
+@media(max-width:850px){{.pd-bm-summary{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}
+@media(max-width:520px){{.pd-bm-summary{{grid-template-columns:1fr 1fr}}.pd-bm-row{{align-items:flex-start;flex-direction:column}}.pd-bm-title{{font-size:19px}}}}
+</style></head><body><div class="pd">
+<a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
+<div class="pd-bm-head"><h2 class="pd-bm-title"><i class="fa-solid fa-file-invoice-dollar"></i> Bill &amp; Test Management</h2></div>
+{_pd_tabs("management")}
+{notice}
+<div class="pd-filter">
+ <div class="pd-field grow"><label for="bmSearch">Find Existing Patient / Bill</label>
+  <input id="bmSearch" type="text" autocomplete="off" placeholder="Search patient name, patient ID, invoice number or phone...">
+  <div id="bmResults" class="pd-bm-results"></div>
+ </div>
+ <div class="pd-actions"><button class="pd-btn" id="bmClear" type="button"><i class="fa-solid fa-rotate-left"></i> Clear</button></div>
+</div>
+<div id="bmPatient" class="pd-bm-patient"></div>
+<div id="bmSummary" class="pd-bm-summary">
+ <div class="pd-bm-kpi"><small>Bill Total</small><b id="bmGross">Rs. 0.00</b></div>
+ <div class="pd-bm-kpi"><small>Discount</small><b id="bmDiscount">Rs. 0.00</b></div>
+ <div class="pd-bm-kpi"><small>Paid</small><b id="bmPaid">Rs. 0.00</b></div>
+ <div class="pd-bm-kpi"><small>Balance / Refundable</small><b id="bmDue">Rs. 0.00</b></div>
+ <div class="pd-bm-kpi"><small>Bill Status</small><b id="bmStatus">-</b></div>
+</div>
+<div id="bmWorkspace" style="display:none;gap:12px;flex-direction:column">
+ <div class="pd-bm-tabs" role="tablist">
+  <button class="pd-bm-tab active" data-panel="add"><i class="fa-solid fa-circle-plus"></i> Add Tests</button>
+  <button class="pd-bm-tab" data-panel="remove"><i class="fa-solid fa-circle-minus"></i> Remove Tests</button>
+  {cancel_tab}
+ </div>
+ <section id="bmPanelAdd" class="pd-bm-panel active">
+  <div><b>Add additional tests</b><div class="pd-bm-hint">Only tests not already assigned to this patient are listed. New tests use the current test price list and update the same bill.</div></div>
+  <div class="pd-field"><label for="bmTestSearch">Search Tests</label><input id="bmTestSearch" type="text" placeholder="Type a test name..."></div>
+  <div id="bmAddList" class="pd-bm-list"><div class="pd-bm-empty">Select a patient to continue.</div></div>
+ </section>
+ <section id="bmPanelRemove" class="pd-bm-panel">
+  <div><b>Remove an assigned test</b><div class="pd-bm-hint">Tests with saved, entered or verified results are protected. A reason is required for every removal.</div></div>
+  <div class="pd-field"><label for="bmRemoveReason">Removal Reason</label><textarea id="bmRemoveReason" class="pd-bm-textarea" placeholder="Enter why this test must be removed..."></textarea></div>
+  <div id="bmRemoveList" class="pd-bm-list"></div>
+ </section>
+ {cancel_panel}
+</div>
+<div id="bmMessage" aria-live="polite"></div>
+</div>
+<script>
+(function(){{
+ const $=id=>document.getElementById(id); let bill=null, debounceTimer=null, testTimer=null;
+ const money=n=>'Rs. '+Number(n||0).toLocaleString('en-LK',{{minimumFractionDigits:2,maximumFractionDigits:2}});
+ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+ async function api(url,opts){{const r=await fetch(url,Object.assign({{credentials:'same-origin'}},opts||{{}}));let d;try{{d=await r.json()}}catch(e){{throw new Error('Unexpected server response.')}}if(!r.ok||d.ok===false)throw new Error(d.error||'Request failed.');return d;}}
+ function post(url,data){{return api(url,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(data)}});}}
+ function message(text,ok){{$('bmMessage').innerHTML='<div class="pd-notice '+(ok?'ok':'bad')+'"><i class="fa-solid '+(ok?'fa-circle-check':'fa-circle-exclamation')+'"></i> '+esc(text)+'</div>';}}
+ function showTab(name){{document.querySelectorAll('.pd-bm-tab').forEach(b=>b.classList.toggle('active',b.dataset.panel===name));document.querySelectorAll('.pd-bm-panel').forEach(p=>p.classList.toggle('active',p.id==='bmPanel'+name.charAt(0).toUpperCase()+name.slice(1)));}}
+ document.querySelectorAll('.pd-bm-tab').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.panel)));
+ function renderBill(d){{bill=d;$('bmPatient').style.display='block';$('bmSummary').style.display='grid';$('bmWorkspace').style.display='flex';
+  $('bmPatient').innerHTML='<strong>'+esc(d.name)+'</strong><div class="pd-bm-hint">Patient ID: '+esc(d.pid)+' &nbsp; | &nbsp; Invoice: '+esc(d.ref)+(d.manual_bill_no?' / '+esc(d.manual_bill_no):'')+'<br>Registered: '+esc(d.registered)+' &nbsp; | &nbsp; '+esc(d.gender)+' &nbsp; | &nbsp; '+esc(d.age)+'</div>';
+  $('bmGross').textContent=money(d.gross);$('bmDiscount').textContent=money(d.discount);$('bmPaid').textContent=money(d.paid);$('bmDue').textContent=d.due < -0.005?money(-d.due)+' refundable':money(Math.max(0,d.due));$('bmStatus').textContent=d.cancelled?'Cancelled':(d.status||'');
+  if($('bmCancelBtn'))$('bmCancelBtn').disabled=!!d.cancelled;
+  renderRemove();loadTests();
+ }}
+ function renderRemove(){{if(!bill)return;const list=bill.tests||[];if(!list.length){{$('bmRemoveList').innerHTML='<div class="pd-bm-empty">No tests assigned to this bill.</div>';return;}}
+  $('bmRemoveList').innerHTML=list.map(t=>'<div class="pd-bm-row"><div><b>'+esc(t.name)+'</b><small>'+esc(t.dept||'')+' · '+money(t.price)+(t.locked?' · Result protected':'')+'</small></div>'+(t.locked?'<span class="pd-badge pd-wait">Protected</span>':'<button class="pd-btn pd-btn-danger" data-remove="'+t.row_id+'" type="button"><i class="fa-solid fa-minus"></i> Remove</button>')+'</div>').join('');
+ }}
+ async function selectPatient(pid){{try{{$('bmResults').style.display='none';$('bmSearch').value='Loading patient...';const d=await api('/api/billing/bill/'+encodeURIComponent(pid));renderBill(d);$('bmSearch').value='';$('bmSearch').placeholder='Patient selected — search another patient to switch';message('Patient bill loaded.',true);}}catch(e){{message(e.message,false);$('bmSearch').value='';}}}}
+ async function searchPatients(){{const q=$('bmSearch').value.trim();try{{const d=await api('/api/billing/patients?q='+encodeURIComponent(q));const box=$('bmResults');box.innerHTML=(d.patients||[]).map(p=>'<div class="pd-bm-result" data-pid="'+p.pid+'"><span><b>'+esc(p.name)+'</b><small style="display:block;color:var(--muted)">'+esc(p.ref)+' · '+esc(p.phone||'')+'</small></span><b>'+money(p.gross)+'</b></div>').join('')||'<div class="pd-bm-result">No active patients found.</div>';box.style.display='block';}}catch(e){{message(e.message,false);}}}}
+ async function loadTests(){{if(!bill)return;const q=$('bmTestSearch').value.trim();try{{const d=await api('/api/billing/tests?q='+encodeURIComponent(q));const assigned=new Set((bill.tests||[]).map(t=>Number(t.test_id)));const available=(d.tests||[]).filter(t=>!assigned.has(Number(t.id)));$('bmAddList').innerHTML=available.map(t=>'<div class="pd-bm-row"><div><b>'+esc(t.name)+'</b><small>'+esc(t.dept||'')+'</small></div><div style="display:flex;align-items:center;gap:12px"><b>'+money(t.price)+'</b><button type="button" class="pd-btn pd-btn-primary pd-btn-sm" data-add="'+t.id+'"><i class="fa-solid fa-plus"></i> Add</button></div></div>').join('')||'<div class="pd-bm-empty">No additional tests found.</div>';}}catch(e){{message(e.message,false);}}}}
+ $('bmSearch').addEventListener('input',()=>{{clearTimeout(debounceTimer);debounceTimer=setTimeout(searchPatients,220);}});
+ $('bmSearch').addEventListener('focus',()=>{{if(!$('bmSearch').value.trim())searchPatients();}});
+ $('bmResults').addEventListener('click',e=>{{const r=e.target.closest('[data-pid]');if(r)selectPatient(r.dataset.pid);}});
+ document.addEventListener('click',e=>{{if(!e.target.closest('.pd-bm-search')&&!e.target.closest('#bmSearch'))$('bmResults').style.display='none';}});
+ $('bmClear').addEventListener('click',()=>{{bill=null;$('bmSearch').value='';$('bmPatient').style.display='none';$('bmSummary').style.display='none';$('bmWorkspace').style.display='none';$('bmMessage').innerHTML='';$('bmSearch').focus();}});
+ $('bmTestSearch').addEventListener('input',()=>{{clearTimeout(testTimer);testTimer=setTimeout(loadTests,220);}});
+ $('bmAddList').addEventListener('click',async e=>{{const b=e.target.closest('[data-add]');if(!b||!bill)return;b.disabled=true;try{{const d=await post('/api/billing/add-test',{{patient_id:bill.pid,test_id:Number(b.dataset.add)}});renderBill(d);message('Test added. Bill total and linked reports have been refreshed.',true);}}catch(err){{message(err.message,false);b.disabled=false;}}}});
+ $('bmRemoveList').addEventListener('click',async e=>{{const b=e.target.closest('[data-remove]');if(!b||!bill)return;const reason=$('bmRemoveReason').value.trim();if(reason.length<3){{message('Please enter a removal reason (at least 3 characters).',false);$('bmRemoveReason').focus();return;}}if(!confirm('Remove this test from the patient bill?'))return;b.disabled=true;try{{const d=await post('/api/billing/remove-test',{{patient_id:bill.pid,row_id:Number(b.dataset.remove),reason}});renderBill(d);$('bmRemoveReason').value='';message('Test removed. Billing and Sales figures now reflect the updated test list. If this creates an overpayment, process the refund through Cashier / Billing.',true);}}catch(err){{message(err.message,false);b.disabled=false;}}}});
+ if($('bmCancelBtn'))$('bmCancelBtn').addEventListener('click',async()=>{{if(!bill)return;const reason=$('bmCancelReason').value.trim();if(reason.length<3){{message('Please enter a cancellation reason (at least 3 characters).',false);$('bmCancelReason').focus();return;}}if(!confirm('Cancel the entire registration and bill for '+bill.name+'? Any collected amount will be recorded as a refund.'))return;$('bmCancelBtn').disabled=true;try{{const d=await post('/api/billing/cancel',{{patient_id:bill.pid,reason:reason,refund:true}});message(d.message||'Registration cancelled.',true);bill=null;$('bmWorkspace').style.display='none';$('bmSummary').style.display='none';$('bmPatient').style.display='none';$('bmSearch').value='';$('bmSearch').placeholder='Search another patient...';}}catch(err){{message(err.message,false);$('bmCancelBtn').disabled=false;}}}});
+}})();
+</script></body></html>""")
+
+
 @app.get("/patients-dashboard", response_class=HTMLResponse)
 def patients_dashboard(
     request: Request,
@@ -6356,8 +6487,9 @@ def patients_dashboard(
 
     test_code_col = _ensure_patients_dashboard_schema(conn, cursor)
 
-    if tab == "cancel_bills":
-        return _render_cancel_bills_tab(conn, cursor, search, msg)
+    if tab in ("cancel_bills", "bill_management"):
+        conn.close()
+        return _render_bill_management_tab(request, msg or "")
 
     # Shared WHERE clause, built once and reused for both the COUNT
     # query (for pagination) and the actual page fetch, so the two
@@ -13064,7 +13196,7 @@ def cancel_invoice(invoice_id: int, request: Request):
     display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
     success_msg = f"Bill {display_ref_no} cancelled successfully."
     return RedirectResponse(
-        url=f"/patients-dashboard?tab=cancel_bills&msg={quote(success_msg, safe='')}",
+        url=f"/patients-dashboard?tab=bill_management&msg={quote(success_msg, safe='')}",
         status_code=303
     )
 
@@ -13124,6 +13256,20 @@ def _ensure_billing_tables(cursor):
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_bill_payments_patient ON bill_payments(patient_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_bill_payments_paid_at ON bill_payments(paid_at)")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bill_test_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL,
+            assigned_test_row_id INTEGER,
+            test_id INTEGER NOT NULL,
+            action TEXT NOT NULL,
+            amount REAL DEFAULT 0,
+            reason TEXT,
+            changed_by TEXT,
+            changed_at TEXT
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_bill_test_changes_patient ON bill_test_changes(patient_id, changed_at)")
     # Bills registered BEFORE this module went live have no payment records.
     # They are treated as settled ("Legacy") so thousands of old visits do
     # not suddenly show up as unpaid. Set once, on the first start.
@@ -13200,6 +13346,11 @@ def _billing_user(request: Request) -> str:
 
 def _billing_can_cancel(request: Request) -> bool:
     return user_can(request, "can_cancel_bills") or user_can(request, "reports")
+
+
+def _billing_can_manage_tests(request: Request) -> bool:
+    """Permission shared by the unified Bill & Test Management screen."""
+    return (_billing_can_cancel(request) or user_can(request, "cashier_billing"))
 
 
 def _billing_deny():
@@ -13305,13 +13456,18 @@ def _bill_load(cur, pid):
         return None
     cur.execute("""
         SELECT pat.id AS row_id, pat.test_id, t.test_name, COALESCE(t.department, '') AS dept,
-               COALESCE(pat.price_override, t.price, 0) AS price, pat.saved_at, pat.result
+               COALESCE(pat.price_override, t.price, 0) AS price, pat.saved_at, pat.result,
+               COALESCE(pat.verified, 0) AS verified,
+               EXISTS (SELECT 1 FROM patient_parameter_results ppr
+                       WHERE ppr.patient_id = pat.patient_id AND ppr.test_id = pat.test_id
+                         AND ppr.result_value IS NOT NULL AND TRIM(ppr.result_value) != '') AS has_parameter_result
         FROM patient_assigned_tests pat JOIN tests t ON t.id = pat.test_id
         WHERE pat.patient_id = ? ORDER BY pat.id
     """, (pid,))
     tests = []
     for r in cur.fetchall():
-        locked = bool(r["saved_at"]) or bool(str(r["result"] or "").strip())
+        locked = (bool(r["saved_at"]) or bool(str(r["result"] or "").strip())
+                  or bool(r["verified"]) or bool(r["has_parameter_result"]))
         tests.append({"row_id": r["row_id"], "test_id": r["test_id"], "name": r["test_name"],
                       "dept": r["dept"], "price": _money(r["price"]), "locked": locked})
     cur.execute("SELECT id, kind, amount, tendered, change_given, method, remarks, cashier, paid_at "
@@ -13371,7 +13527,7 @@ def _json_err(msg, code=400):
 # ---------------------------- JSON API -----------------------------
 @app.get("/api/billing/patients")
 def api_billing_patients(request: Request, q: str = ""):
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     conn, cur = _billing_conn()
     try:
@@ -13397,7 +13553,7 @@ def api_billing_patients(request: Request, q: str = ""):
 
 @app.get("/api/billing/bill/{pid}")
 def api_billing_bill(pid: int, request: Request):
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     conn, cur = _billing_conn()
     try:
@@ -13412,7 +13568,7 @@ def api_billing_bill(pid: int, request: Request):
 
 @app.get("/api/billing/tests")
 def api_billing_tests(request: Request, q: str = ""):
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     conn, cur = _billing_conn()
     try:
@@ -13438,7 +13594,7 @@ def api_billing_kpi(request: Request):
 
 @app.post("/api/billing/add-test")
 async def api_billing_add_test(request: Request):
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     try:
         data = await request.json()
@@ -13457,8 +13613,15 @@ async def api_billing_add_test(request: Request):
             return _json_err("Test not found.", 404)
         if any(t["test_id"] == test_id for t in bill["tests"]):
             return _json_err("That test is already on this bill.")
+        cur.execute("SELECT COALESCE(price, 0) FROM tests WHERE id = ?", (test_id,))
+        added_price = _money(cur.fetchone()[0])
         cur.execute("INSERT INTO patient_assigned_tests (patient_id, test_id, assigned_date) "
                     "VALUES (?, ?, datetime('now'))", (pid, test_id))
+        cur.execute("INSERT INTO bill_test_changes "
+                    "(patient_id, assigned_test_row_id, test_id, action, amount, reason, changed_by, changed_at) "
+                    "VALUES (?, ?, ?, 'ADD', ?, ?, ?, ?)",
+                    (pid, cur.lastrowid, test_id, added_price, "Additional test assigned", _billing_user(request),
+                     now_colombo().isoformat(timespec="seconds")))
         conn.commit()
         bill = _bill_load(cur, pid)
         bill["can_cancel"] = _billing_can_cancel(request)
@@ -13469,13 +13632,16 @@ async def api_billing_add_test(request: Request):
 
 @app.post("/api/billing/remove-test")
 async def api_billing_remove_test(request: Request):
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     try:
         data = await request.json()
         pid, row_id = int(data.get("patient_id")), int(data.get("row_id"))
     except Exception:
         return _json_err("Invalid request.")
+    reason = " ".join(str(data.get("reason") or "").split())[:200]
+    if len(reason) < 3:
+        return _json_err("A removal reason is required.")
     conn, cur = _billing_conn()
     try:
         bill = _bill_load(cur, pid)
@@ -13487,9 +13653,14 @@ async def api_billing_remove_test(request: Request):
         if not target:
             return _json_err("Test not found on this bill.", 404)
         if target["locked"]:
-            return _json_err("Results are already entered for this test, so it cannot be removed from the bill.")
+            return _json_err("This test has saved, entered or verified results and cannot be removed.")
         if len(bill["tests"]) <= 1:
-            return _json_err("A bill needs at least one test. Use Cancel Bill to cancel the whole bill.")
+            return _json_err("A registration must retain at least one test. Use Cancel Registration for the whole visit.")
+        cur.execute("INSERT INTO bill_test_changes "
+                    "(patient_id, assigned_test_row_id, test_id, action, amount, reason, changed_by, changed_at) "
+                    "VALUES (?, ?, ?, 'REMOVE', ?, ?, ?, ?)",
+                    (pid, row_id, target["test_id"], target["price"], reason, _billing_user(request),
+                     now_colombo().isoformat(timespec="seconds")))
         cur.execute("DELETE FROM patient_assigned_tests WHERE id = ? AND patient_id = ?", (row_id, pid))
         conn.commit()
         bill = _bill_load(cur, pid)
@@ -13601,7 +13772,7 @@ async def api_billing_refund(request: Request):
 @app.post("/api/billing/cancel")
 async def api_billing_cancel(request: Request):
     """Cancel a bill (reason is mandatory). Money already paid is refunded."""
-    if not user_can(request, "cashier_billing"):
+    if not _billing_can_manage_tests(request):
         return _billing_deny()
     if not _billing_can_cancel(request):
         return _json_err("You do not have permission to cancel bills.", 403)
@@ -14145,7 +14316,11 @@ _BILLING_JS = r"""
       if (!e.target.closest || !e.target.closest('.cb-search')) $('cbResults').style.display = 'none';
       var rm = e.target.closest ? e.target.closest('[data-rm]') : null;
       if (rm && S.bill) {
-        if (window.confirm('Remove this test from the bill?')) post('/api/billing/remove-test', { patient_id: S.bill.pid, row_id: parseInt(rm.getAttribute('data-rm'), 10) }).then(afterTestChange);
+        var removeReason = window.prompt('Enter the reason for removing this test:');
+        if (removeReason === null) return;
+        removeReason = removeReason.trim();
+        if (removeReason.length < 3) { toast('Please enter a valid removal reason (at least 3 characters).', 'err'); return; }
+        if (window.confirm('Remove this test from the bill?')) post('/api/billing/remove-test', { patient_id: S.bill.pid, row_id: parseInt(rm.getAttribute('data-rm'), 10), reason: removeReason }).then(afterTestChange);
         return;
       }
       var lk = e.target.closest ? e.target.closest('[data-lock]') : null;
