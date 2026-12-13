@@ -714,7 +714,7 @@ PERMISSIONS = {
     "manage_users":  "Manage Users",
     "share_reports": "Share Reports",
     "print_settings":"Print Layout Settings",
-    "can_cancel_bills": "Bill & Test Management",
+    "can_cancel_bills": "Cancel Bills",
     "can_view_reports":  "View Reports",
     "can_edit_results":  "Edit Results",
     "can_edit_patients": "Edit Patient Details",
@@ -1378,7 +1378,7 @@ _SHELL_NAV = [
         ("results", "Test Results & Print", "fa-print", "/patients-dashboard", None, None),
         ("billing", "Billing", "fa-cash-register", "/billing", "cashier_billing", None),
         ("entry", "Result Entry", "fa-file-pen", "/select-patient", None, None),
-        ("cancel", "Bill & Test Management", "fa-sliders", "/patients-dashboard?tab=cancel_bills", None, "can_cancel_bills"),
+        ("cancel", "Bill & Test Management", "fa-sliders", "/patients-dashboard?tab=bill_test_management", None, "can_cancel_bills"),
         ("outlab", "Out Lab", "fa-truck-medical", "/outsource", "outsource", None),
     ]),
     ("Analytics", [
@@ -1829,7 +1829,7 @@ def _shell_quick_actions_html(user: dict) -> str:
         ("green", "fa-sack-dollar", "Sales & Finance", "/reports/sales-analytics", "reports", "can_view_reports"),
         ("blue", "fa-share-nodes", "Share Reports", "/share-reports", "share_reports", None),
         ("orange", "fa-tags", "Test Price List", "/reports?report_type=pricelist", "reports", "can_view_reports"),
-        ("purple", "fa-sliders", "Bill & Test Management", "/patients-dashboard?tab=cancel_bills", None, "can_cancel_bills"),
+        ("purple", "fa-sliders", "Bill & Test Management", "/patients-dashboard?tab=bill_test_management", None, "can_cancel_bills"),
     ]
     out = []
     for color, icon, label, href, perm, flag in items:
@@ -6212,6 +6212,135 @@ def _pd_tabs(active):
 
 
 def _render_cancel_bills_tab(conn, cursor, search, msg):
+    """Renders the dedicated 'Cancel Bills' tab: a list of ACTIVE
+    (not yet cancelled) bills with a Cancel Bill action per row, plus a
+    search filter by Lab/Invoice No or Patient Name. Cancelled bills are
+    excluded here too - once cancelled they only appear under Sales
+    Analytics -> Cancelled Invoices for audit purposes."""
+    where_sql = "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0)"
+    where_params = []
+
+    if search and search.strip():
+        search_term = f"%{_norm_scan(search)}%"
+        if _ref_id(search) is not None:
+            where_sql += " AND p.id = ?"
+            where_params.append(_ref_id(search))
+        else:
+            _pc, _pp = _phone_sql_clause("p.phone", search)
+            where_sql += " AND (p.name LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ?" + _pc + ")"
+            where_params.extend([search_term, search_term, search_term] + ([_pp] if _pp else []))
+
+    try:
+        cursor.execute(f"""
+            SELECT p.id as patient_id, p.title, p.name, p.created_at, p.manual_bill_no,
+                   COALESCE(d.name, p.doctor, 'Not Specified') as doctor_name,
+                   COALESCE(p.center, p.collecting_center, 'Main Branch') as center_name,
+                   SUM(COALESCE(pat.price_override, t.price, 0)) as amount
+            FROM patients p
+            LEFT JOIN patient_assigned_tests pat ON pat.patient_id = p.id
+            LEFT JOIN tests t ON t.id = pat.test_id
+            LEFT JOIN doctors d ON d.code = p.doctor
+            {where_sql}
+            GROUP BY p.id
+            ORDER BY p.id DESC
+            LIMIT 300
+        """, where_params)
+        rows = cursor.fetchall()
+    except Exception:
+        rows = []
+    conn.close()
+
+    rows_html = ""
+    for r in rows:
+        p_id = r["patient_id"]
+        p_name = f"{(r['title'] or '').strip()} {(r['name'] or '').strip()}".strip()
+        ref_no = f"{REF_PREFIX}-{p_id:04d}"
+        manual_bill_no = str(r["manual_bill_no"] or "").strip()
+        display_ref_no = f"{ref_no} / {manual_bill_no}" if manual_bill_no else ref_no
+        d_txt, t_txt = _pd_fmt_dt(r["created_at"])
+        when_txt = f"{d_txt} &middot; {t_txt}" if t_txt else d_txt
+        amount = r["amount"] or 0
+        # The confirm() text is built for a JS string literal inside an HTML
+        # attribute, so it is escaped for both.
+        confirm_ref = html.escape(display_ref_no.replace("\\", "\\\\").replace("'", "\\'"), quote=True)
+        rows_html += f"""
+        <tr>
+            <td class="pd-muted">{when_txt}</td>
+            <td><b style="color: var(--primary,#0d47a1);">{html.escape(display_ref_no)}</b></td>
+            <td><b>{html.escape(p_name)}</b></td>
+            <td>{html.escape(str(r['doctor_name']))}</td>
+            <td>{html.escape(str(r['center_name']))}</td>
+            <td class="num">{amount:,.2f}</td>
+            <td>
+                <form method="post" action="/invoices/{p_id}/cancel" style="margin:0;"
+                      onsubmit="return confirm('Are you sure you want to cancel Bill {confirm_ref}? This will permanently remove it from active reports.');">
+                    <button type="submit" class="pd-btn pd-btn-danger"><i class="fa-solid fa-ban"></i> Cancel Bill</button>
+                </form>
+            </td>
+        </tr>"""
+
+    if not rows_html:
+        rows_html = """<tr><td colspan="7" style="text-align:center; padding:36px;" class="pd-muted">No active bills found.</td></tr>"""
+
+    msg_html = ""
+    if msg:
+        msg_html = f"""
+        <div class="pd-notice ok"><i class="fa-solid fa-circle-check"></i> {html.escape(msg)}</div>
+        """
+
+    return HTMLResponse(content=f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Cancel Bills - Patients Dashboard</title>
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <style>{_PD_CSS}</style>
+    </head>
+    <body>
+        <div class="pd">
+            <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
+            <h2 style="margin:0; font-size:22px;">🚫 Cancel Bills</h2>
+
+            {_pd_tabs("cancel")}
+
+            {msg_html}
+
+            <form method="get" action="/patients-dashboard" class="pd-filter">
+                <input type="hidden" name="tab" value="cancel_bills">
+                <div class="pd-field grow">
+                    <label for="pdCancelSearch">Search Lab/Invoice No or Patient Name</label>
+                    <input id="pdCancelSearch" type="text" name="search" value="{html.escape(search or '', quote=True)}" placeholder="Search by Lab/Invoice No, Patient Name or Phone...">
+                </div>
+                <div class="pd-actions">
+                    <button type="submit" class="pd-btn pd-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+                    <a href="/patients-dashboard?tab=cancel_bills" class="pd-btn">Reset</a>
+                </div>
+            </form>
+
+            <div class="pd-tablewrap">
+                <table class="pd-table">
+                    <thead>
+                        <tr>
+                            <th>Date / Time</th>
+                            <th>Lab / Invoice No</th>
+                            <th>Patient Name</th>
+                            <th>Doctor</th>
+                            <th>Collecting Center</th>
+                            <th style="text-align:right;">Total Amount (LKR)</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows_html}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </body>
+    </html>""")
+
+
+def _render_bill_test_management_page(conn, cursor, search, msg):
     """Bill & Test Management page. The searchable queue is integrated above
     the three patient-specific actions; the separate Active Patients tab is
     intentionally not shown on this management page."""
@@ -6223,25 +6352,25 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
 <title>Bill &amp; Test Management</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-:root{--bm-blue:#0d47a1;--bm-blue2:#2563eb;--bm-bg:#f4f7fc;--bm-card:#fff;--bm-text:#172554;--bm-muted:#64748b;--bm-border:#dbe5f2;--bm-green:#15803d;--bm-red:#dc2626;--bm-orange:#c27803}
+:root{--bm-blue:#0b3d91;--bm-blue2:#1d5fc7;--bm-bg:#e8effa;--bm-card:#f7faff;--bm-text:#142d59;--bm-muted:#536b91;--bm-border:#c8d8ee;--bm-green:#15803d;--bm-red:#dc2626;--bm-orange:#c27803}
 *{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bm-bg);font-family:Arial, sans-serif;color:var(--bm-text)}
 .bm{max-width:1420px;margin:0 auto}.bm-back{display:inline-block;color:var(--bm-blue);font-weight:700;text-decoration:none;margin:0 0 14px}.bm-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}.bm-head-ico{width:48px;height:48px;border-radius:14px;background:#e6efff;color:var(--bm-blue);display:grid;place-items:center;font-size:21px}.bm-head h1{font-size:23px;margin:0;font-weight:800}.bm-head p{margin:4px 0 0;color:var(--bm-muted);font-size:13px}
 .bm-card{background:var(--bm-card);border:1px solid var(--bm-border);border-radius:15px;padding:19px 20px;margin-bottom:17px;box-shadow:0 5px 18px rgba(20,50,100,.055)}.bm-card h2{font-size:16px;margin:0 0 5px;font-weight:800}.bm-sub{font-size:12.5px;color:var(--bm-muted);margin:0 0 14px}.bm-search{display:flex;gap:9px;align-items:center}.bm-search input,.bm-field input,.bm-field select,.bm-field textarea{width:100%;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;font-size:14px;outline:none;background:#fff;color:#172554}.bm-search input:focus,.bm-field input:focus,.bm-field select:focus,.bm-field textarea:focus{border-color:#60a5fa;box-shadow:0 0 0 3px #dbeafe}.bm-btn{border:0;border-radius:9px;padding:10px 14px;font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none;white-space:nowrap}.bm-primary{background:var(--bm-blue);color:#fff}.bm-soft{background:#eaf1ff;color:var(--bm-blue)}.bm-green{background:#e8f7ed;color:#166534}.bm-red{background:#feecec;color:#b91c1c}.bm-orange{background:#fff4df;color:#9a5b00}.bm-btn:disabled{opacity:.5;cursor:not-allowed}
-.bm-tablewrap{overflow:auto;margin-top:13px}.bm-table{width:100%;border-collapse:collapse;min-width:760px}.bm-table th{background:#f1f5fb;color:#475569;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.35px;padding:11px 10px}.bm-table td{padding:12px 10px;border-bottom:1px solid #edf1f7;font-size:13px;vertical-align:middle}.bm-table tr:last-child td{border-bottom:0}.bm-patient{font-weight:800;color:#173b78}.bm-muted{color:var(--bm-muted);font-size:11.5px}.bm-money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bm-status{display:inline-block;border-radius:20px;padding:4px 9px;font-size:10.5px;font-weight:800}.bm-status.paid{background:#dcfce7;color:#166534}.bm-status.partial{background:#fef3c7;color:#92400e}.bm-status.due{background:#fee2e2;color:#991b1b}.bm-status.legacy{background:#e2e8f0;color:#475569}.bm-status.overpaid{background:#ffedd5;color:#9a3412}.bm-select{background:#eaf2ff!important;outline:2px solid #93c5fd}.bm-empty{text-align:center;color:var(--bm-muted);padding:24px!important}.bm-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.bm-action{border:1px solid var(--bm-border);border-radius:12px;padding:15px;background:#fff;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--bm-text)}.bm-action:hover{border-color:#93c5fd;background:#f8fbff}.bm-action.active{border:2px solid var(--bm-blue2);background:#eff6ff}.bm-action .ico{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-size:17px;flex:0 0 42px}.bm-action b{display:block;font-size:13.5px}.bm-action small{display:block;color:var(--bm-muted);font-size:11px;margin-top:3px}.bm-action.add .ico{background:#e8f7ed;color:#15803d}.bm-action.remove .ico{background:#fff4df;color:#b7791f}.bm-action.cancel .ico{background:#feecec;color:#dc2626}.bm-work{display:none}.bm-work.show{display:block}.bm-actions-card{border-top:4px solid var(--bm-blue2)}#bmQueueCard{padding:15px 17px}#bmQueueCard .bm-tablewrap{max-height:340px;overflow:auto}.bm-action{min-height:76px;transition:background .15s,border-color .15s,transform .15s}.bm-action:focus-visible{outline:3px solid #bfdbfe;outline-offset:2px}.bm-action.active{box-shadow:0 0 0 2px #dbeafe}.bm-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.bm-field label{display:block;font-size:12px;font-weight:800;margin-bottom:6px;color:#475569}.bm-field textarea{min-height:76px;resize:vertical}.bm-test-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bm-test{border:1px solid var(--bm-border);border-radius:9px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.bm-test.locked{opacity:.65;background:#f8fafc}.bm-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:13px}.bm-stat{background:#f5f8fd;border:1px solid #e5edf7;border-radius:10px;padding:10px}.bm-stat span{display:block;color:var(--bm-muted);font-size:10.5px}.bm-stat b{display:block;font-size:14px;margin-top:4px}.bm-notice{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:13px}.bm-help{font-size:11.5px;color:var(--bm-muted);margin-top:8px;line-height:1.5}.bm-hidden{display:none!important}
-.bm-actions-card{background:linear-gradient(145deg,#ffffff,#f2f6ff);border:1px solid #d5e2f5;box-shadow:0 8px 0 #dce7f7,0 13px 25px rgba(15,55,115,.09);transform:translateY(-1px)}
-.bm-actions{gap:16px}.bm-action{position:relative;min-height:91px;padding:17px 18px;border:1px solid #d7e3f4;border-radius:15px;background:linear-gradient(145deg,#fff 0%,#f5f8ff 100%);box-shadow:0 5px 0 #dce6f4,0 9px 17px rgba(20,55,105,.08);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease,background .18s ease}
-.bm-action:hover{transform:translateY(-4px);border-color:#8eb5ed;box-shadow:0 8px 0 #d6e3f5,0 15px 22px rgba(20,55,105,.13);background:linear-gradient(145deg,#fff,#edf4ff)}
+.bm-tablewrap{overflow:auto;margin-top:13px}.bm-table{width:100%;border-collapse:collapse;min-width:760px}.bm-table th{background:#f1f5fb;color:#475569;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.35px;padding:11px 10px}.bm-table td{padding:12px 10px;border-bottom:1px solid #edf1f7;font-size:13px;vertical-align:middle}.bm-table tr:last-child td{border-bottom:0}.bm-patient{font-weight:800;color:#173b78}.bm-muted{color:var(--bm-muted);font-size:11.5px}.bm-money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bm-status{display:inline-block;border-radius:20px;padding:4px 9px;font-size:10.5px;font-weight:800}.bm-status.paid{background:#dcfce7;color:#166534}.bm-status.partial{background:#fef3c7;color:#92400e}.bm-status.due{background:#fee2e2;color:#991b1b}.bm-status.legacy{background:#e2e8f0;color:#475569}.bm-status.overpaid{background:#ffedd5;color:#9a3412}.bm-select{background:#eaf2ff!important;outline:2px solid #93c5fd}.bm-empty{text-align:center;color:var(--bm-muted);padding:24px!important}.bm-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.bm-action{border:1px solid var(--bm-border);border-radius:12px;padding:15px;background:#fff;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--bm-text)}.bm-action:hover{border-color:#93c5fd;background:#f8fbff}.bm-action.active{border:2px solid var(--bm-blue2);background:#eff6ff}.bm-action .ico{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-size:17px;flex:0 0 42px}.bm-action b{display:block;font-size:13.5px}.bm-action small{display:block;color:var(--bm-muted);font-size:11px;margin-top:3px}.bm-action.add .ico{background:#e8f7ed;color:#15803d}.bm-action.remove .ico{background:#fff4df;color:#b7791f}.bm-action.cancel .ico{background:#feecec;color:#dc2626}.bm-work{display:none}.bm-work.show{display:block}.bm-actions-card{border-top:4px solid var(--bm-blue2)}#bmQueueCard{padding:15px 17px}#bmQueueCard .bm-tablewrap{max-height:340px;overflow:auto}.bm-action{min-height:76px;transition:background .15s,border-color .15s,transform .15s}.bm-action:focus-visible{outline:3px solid #bfdbfe;outline-offset:2px}.bm-action.active{box-shadow:0 0 0 2px #dbeafe}.bm-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.bm-field label{display:block;font-size:12px;font-weight:800;margin-bottom:6px;color:#475569}.bm-field textarea{min-height:76px;resize:vertical}.bm-test-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bm-test{border:1px solid var(--bm-border);border-radius:9px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.bm-test.locked{opacity:.65;background:#f8fafc}.bm-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:13px}.bm-stat{background:linear-gradient(145deg,#e7f0ff,#d9e7fa);border:1px solid #c5d7ef;border-radius:10px;padding:10px}.bm-stat span{display:block;color:var(--bm-muted);font-size:10.5px}.bm-stat b{display:block;font-size:14px;margin-top:4px}.bm-notice{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:13px}.bm-help{font-size:11.5px;color:var(--bm-muted);margin-top:8px;line-height:1.5}.bm-hidden{display:none!important}
+.bm-actions-card{background:linear-gradient(145deg,#e6efff 0%,#d7e6fb 55%,#cbdcf5 100%);border:1px solid #b6cbea;box-shadow:0 8px 0 #b9cce8,0 13px 25px rgba(15,55,115,.13);transform:translateY(-1px)}
+.bm-actions{gap:16px}.bm-action{position:relative;min-height:91px;padding:17px 18px;border:1px solid #d7e3f4;border-radius:15px;background:linear-gradient(145deg,#f9fbff 0%,#eaf2ff 100%);box-shadow:0 5px 0 #dce6f4,0 9px 17px rgba(20,55,105,.08);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease,background .18s ease}
+.bm-action:hover{transform:translateY(-4px);border-color:#8eb5ed;box-shadow:0 8px 0 #d6e3f5,0 15px 22px rgba(20,55,105,.13);background:linear-gradient(145deg,#f5f9ff,#dceaff)}
 .bm-action:active{transform:translateY(1px);box-shadow:0 2px 0 #dce6f4,0 4px 8px rgba(20,55,105,.08)}
-.bm-action.active{border:1px solid #2563eb;background:linear-gradient(145deg,#eaf2ff,#dceaff);box-shadow:inset 0 0 0 1px #8bb7f2,0 5px 0 #b8cfee,0 12px 20px rgba(37,99,235,.16);transform:translateY(-2px)}
+.bm-action.active{border:1px solid #2563eb;background:linear-gradient(145deg,#d7e8ff,#c3dcff);box-shadow:inset 0 0 0 1px #8bb7f2,0 5px 0 #b8cfee,0 12px 20px rgba(37,99,235,.16);transform:translateY(-2px)}
 .bm-action .ico{width:48px;height:48px;border-radius:13px;box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 4px 8px rgba(15,40,80,.09)}
 .bm-action.add{border-top:3px solid #22a06b}.bm-action.remove{border-top:3px solid #d99a27}.bm-action.cancel{border-top:3px solid #e05252}
 .bm-workspace{display:grid;grid-template-columns:minmax(245px,285px) minmax(0,1fr);gap:16px;align-items:start;margin-top:17px}.bm-workspace.bm-hidden{display:none!important}
-.bm-queue-side{position:sticky;top:14px;margin-bottom:0;padding:14px 12px;max-height:calc(100vh - 28px);display:flex;flex-direction:column;box-shadow:0 8px 22px rgba(15,45,90,.08)}
+.bm-queue-side{background:linear-gradient(160deg,#e5efff,#d6e5fa);border-color:#bfd1eb;position:sticky;top:14px;margin-bottom:0;padding:14px 12px;max-height:calc(100vh - 28px);display:flex;flex-direction:column;box-shadow:0 8px 22px rgba(15,45,90,.08)}
 .bm-queue-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.bm-queue-heading h2{margin:0;font-size:15px}.bm-queue-heading h2 i{color:var(--bm-blue2);margin-right:6px}.bm-queue-count{font-size:9px;letter-spacing:.7px;font-weight:900;color:#166534;background:#dcfce7;padding:4px 7px;border-radius:20px}
 .bm-queue-search{gap:5px}.bm-queue-search input{min-width:0;padding:10px 9px;font-size:12px}.bm-queue-search .bm-btn{padding:9px 10px}.bm-queue-list{overflow-y:auto;max-height:calc(100vh - 230px);display:flex;flex-direction:column;gap:7px;padding:2px 3px 5px}
-.bm-queue-item{width:100%;text-align:left;border:1px solid #e0e8f4;border-radius:10px;padding:10px;background:linear-gradient(145deg,#fff,#f8faff);cursor:pointer;color:var(--bm-text);box-shadow:0 2px 5px rgba(20,50,100,.04);transition:.15s}
-.bm-queue-item:hover{border-color:#8eb5ed;transform:translateY(-1px);box-shadow:0 5px 11px rgba(20,50,100,.09)}.bm-queue-item.selected{border:1px solid #4c8ee8;background:linear-gradient(145deg,#eaf3ff,#dceaff);box-shadow:inset 0 0 0 1px #b5d1f5,0 3px 8px rgba(37,99,235,.1)}
-.bm-qi-top{display:flex;justify-content:space-between;gap:6px;align-items:center}.bm-qi-name{font-size:12px;font-weight:800;line-height:1.3}.bm-qi-ref{font-size:10px;color:var(--bm-blue);font-weight:800;white-space:nowrap}.bm-qi-meta{font-size:10px;color:var(--bm-muted);margin-top:4px}.bm-qi-bottom{display:flex;justify-content:space-between;gap:6px;align-items:center;margin-top:7px;padding-top:6px;border-top:1px solid #e8eef7}.bm-qi-balance{font-size:10.5px;font-weight:800}.bm-qi-status{font-size:9px;font-weight:800;border-radius:20px;padding:3px 6px;background:#e2e8f0;color:#475569}.bm-qi-status.paid{background:#dcfce7;color:#166534}.bm-qi-status.partial{background:#fef3c7;color:#92400e}.bm-qi-status.due{background:#fee2e2;color:#991b1b}.bm-main-column{min-width:0;display:flex;flex-direction:column;gap:13px}.bm-main-column>.bm-card{margin:0}.bm-selected-card{border-top:3px solid var(--bm-blue2);background:linear-gradient(145deg,#fff,#f8fbff)}.bm-selected-head{display:flex;align-items:center;gap:11px}.bm-selected-head h2{margin:0 0 4px}.bm-patient-avatar{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#dceaff,#bcd5f7);color:#174b91;box-shadow:0 4px 9px rgba(25,75,145,.12)}.bm-summary{margin-top:14px}.bm-stat{background:linear-gradient(145deg,#fff,#f1f6ff);box-shadow:0 2px 5px rgba(20,50,100,.04)}.bm-assigned-wrap{margin-top:12px}.bm-assigned-wrap>.bm-test-list{margin-bottom:0}
+.bm-queue-item{width:100%;text-align:left;border:1px solid #e0e8f4;border-radius:10px;padding:10px;background:linear-gradient(145deg,#f4f8ff,#e5efff);cursor:pointer;color:var(--bm-text);box-shadow:0 2px 5px rgba(20,50,100,.04);transition:.15s}
+.bm-queue-item:hover{border-color:#8eb5ed;transform:translateY(-1px);box-shadow:0 5px 11px rgba(20,50,100,.09)}.bm-queue-item.selected{border:1px solid #4c8ee8;background:linear-gradient(145deg,#cfe3ff,#b9d5fb);box-shadow:inset 0 0 0 1px #b5d1f5,0 3px 8px rgba(37,99,235,.1)}
+.bm-qi-top{display:flex;justify-content:space-between;gap:6px;align-items:center}.bm-qi-name{font-size:12px;font-weight:800;line-height:1.3}.bm-qi-ref{font-size:10px;color:var(--bm-blue);font-weight:800;white-space:nowrap}.bm-qi-meta{font-size:10px;color:var(--bm-muted);margin-top:4px}.bm-qi-bottom{display:flex;justify-content:space-between;gap:6px;align-items:center;margin-top:7px;padding-top:6px;border-top:1px solid #e8eef7}.bm-qi-balance{font-size:10.5px;font-weight:800}.bm-qi-status{font-size:9px;font-weight:800;border-radius:20px;padding:3px 6px;background:#e2e8f0;color:#475569}.bm-qi-status.paid{background:#dcfce7;color:#166534}.bm-qi-status.partial{background:#fef3c7;color:#92400e}.bm-qi-status.due{background:#fee2e2;color:#991b1b}.bm-main-column{min-width:0;display:flex;flex-direction:column;gap:13px}.bm-main-column>.bm-card{margin:0}.bm-selected-card{border-top:3px solid var(--bm-blue2);background:linear-gradient(145deg,#f1f6ff,#e1edff)}.bm-selected-head{display:flex;align-items:center;gap:11px}.bm-selected-head h2{margin:0 0 4px}.bm-patient-avatar{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#dceaff,#bcd5f7);color:#174b91;box-shadow:0 4px 9px rgba(25,75,145,.12)}.bm-summary{margin-top:14px}.bm-stat{background:linear-gradient(145deg,#eaf2ff,#dce9fb);box-shadow:0 2px 5px rgba(20,50,100,.04)}.bm-assigned-wrap{margin-top:12px}.bm-assigned-wrap>.bm-test-list{margin-bottom:0}
 @media(max-width:850px){body{padding:10px}.bm-card{padding:14px}.bm-actions{grid-template-columns:1fr}.bm-grid{grid-template-columns:1fr}.bm-summary{grid-template-columns:repeat(2,1fr)}.bm-head h1{font-size:20px}.bm-search{flex-wrap:nowrap}.bm-workspace{grid-template-columns:1fr}.bm-queue-side{position:relative;top:auto;max-height:none}.bm-queue-list{max-height:260px}.bm-queue-search .bm-btn{flex:0 0 auto}}
 </style></head><body><main class="bm">
 <a class="bm-back" href="/dashboard">&larr; Back to Dashboard</a>
@@ -6310,6 +6439,9 @@ def patients_dashboard(
 
     if tab == "cancel_bills":
         return _render_cancel_bills_tab(conn, cursor, search, msg)
+
+    if tab == "bill_test_management":
+        return _render_bill_test_management_page(conn, cursor, search, msg)
 
     # Shared WHERE clause, built once and reused for both the COUNT
     # query (for pagination) and the actual page fetch, so the two
