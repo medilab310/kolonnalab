@@ -6340,84 +6340,236 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     </html>""")
 
 
-def _render_bill_test_management_page(conn, cursor, search, msg):
-    """Bill & Test Management page. The searchable queue is integrated above
-    the three patient-specific actions; the separate Active Patients tab is
-    intentionally not shown on this management page."""
+def _render_bill_test_management_page(conn, cursor, search, msg, can_bill=False):
+    """Bill & Test Management page (Add Tests / Remove Tests / Cancel Registration).
+    Runs inside the shared app shell, so colours come from the shell theme
+    (Classic Blue / Dark / Emerald) through --sk-head; nothing here changes
+    other pages. The patient queue is always visible on the left; the three
+    actions are tabs on the right once a patient is selected."""
     conn.close()
-    msg_html = (f'<div class="bm-notice">{html.escape(str(msg))}</div>' if msg else '')
+    msg_html = (f'<div class="bm-banner info">{html.escape(str(msg))}</div>' if msg else '')
     page = r"""<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bill &amp; Test Management</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-:root{--bm-blue:#0b3d91;--bm-blue2:#1d5fc7;--bm-bg:#e8effa;--bm-card:#f7faff;--bm-text:#142d59;--bm-muted:#536b91;--bm-border:#c8d8ee;--bm-green:#15803d;--bm-red:#dc2626;--bm-orange:#c27803}
-*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bm-bg);font-family:Arial, sans-serif;color:var(--bm-text)}
-.bm{max-width:1420px;margin:0 auto}.bm-back{display:inline-block;color:var(--bm-blue);font-weight:700;text-decoration:none;margin:0 0 14px}.bm-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}.bm-head-ico{width:48px;height:48px;border-radius:14px;background:#e6efff;color:var(--bm-blue);display:grid;place-items:center;font-size:21px}.bm-head h1{font-size:23px;margin:0;font-weight:800}.bm-head p{margin:4px 0 0;color:var(--bm-muted);font-size:13px}
-.bm-card{background:var(--bm-card);border:1px solid var(--bm-border);border-radius:15px;padding:19px 20px;margin-bottom:17px;box-shadow:0 5px 18px rgba(20,50,100,.055)}.bm-card h2{font-size:16px;margin:0 0 5px;font-weight:800}.bm-sub{font-size:12.5px;color:var(--bm-muted);margin:0 0 14px}.bm-search{display:flex;gap:9px;align-items:center}.bm-search input,.bm-field input,.bm-field select,.bm-field textarea{width:100%;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;font-size:14px;outline:none;background:#fff;color:#172554}.bm-search input:focus,.bm-field input:focus,.bm-field select:focus,.bm-field textarea:focus{border-color:#60a5fa;box-shadow:0 0 0 3px #dbeafe}.bm-btn{border:0;border-radius:9px;padding:10px 14px;font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none;white-space:nowrap}.bm-primary{background:var(--bm-blue);color:#fff}.bm-soft{background:#eaf1ff;color:var(--bm-blue)}.bm-green{background:#e8f7ed;color:#166534}.bm-red{background:#feecec;color:#b91c1c}.bm-orange{background:#fff4df;color:#9a5b00}.bm-btn:disabled{opacity:.5;cursor:not-allowed}
-.bm-tablewrap{overflow:auto;margin-top:13px}.bm-table{width:100%;border-collapse:collapse;min-width:760px}.bm-table th{background:#f1f5fb;color:#475569;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.35px;padding:11px 10px}.bm-table td{padding:12px 10px;border-bottom:1px solid #edf1f7;font-size:13px;vertical-align:middle}.bm-table tr:last-child td{border-bottom:0}.bm-patient{font-weight:800;color:#173b78}.bm-muted{color:var(--bm-muted);font-size:11.5px}.bm-money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bm-status{display:inline-block;border-radius:20px;padding:4px 9px;font-size:10.5px;font-weight:800}.bm-status.paid{background:#dcfce7;color:#166534}.bm-status.partial{background:#fef3c7;color:#92400e}.bm-status.due{background:#fee2e2;color:#991b1b}.bm-status.legacy{background:#e2e8f0;color:#475569}.bm-status.overpaid{background:#ffedd5;color:#9a3412}.bm-select{background:#eaf2ff!important;outline:2px solid #93c5fd}.bm-empty{text-align:center;color:var(--bm-muted);padding:24px!important}.bm-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.bm-action{border:1px solid var(--bm-border);border-radius:12px;padding:15px;background:#fff;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--bm-text)}.bm-action:hover{border-color:#93c5fd;background:#f8fbff}.bm-action.active{border:2px solid var(--bm-blue2);background:#eff6ff}.bm-action .ico{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-size:17px;flex:0 0 42px}.bm-action b{display:block;font-size:13.5px}.bm-action small{display:block;color:var(--bm-muted);font-size:11px;margin-top:3px}.bm-action.add .ico{background:#e8f7ed;color:#15803d}.bm-action.remove .ico{background:#fff4df;color:#b7791f}.bm-action.cancel .ico{background:#feecec;color:#dc2626}.bm-work{display:none}.bm-work.show{display:block}.bm-actions-card{border-top:4px solid var(--bm-blue2)}#bmQueueCard{padding:15px 17px}#bmQueueCard .bm-tablewrap{max-height:340px;overflow:auto}.bm-action{min-height:76px;transition:background .15s,border-color .15s,transform .15s}.bm-action:focus-visible{outline:3px solid #bfdbfe;outline-offset:2px}.bm-action.active{box-shadow:0 0 0 2px #dbeafe}.bm-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.bm-field label{display:block;font-size:12px;font-weight:800;margin-bottom:6px;color:#475569}.bm-field textarea{min-height:76px;resize:vertical}.bm-test-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}.bm-test{border:1px solid var(--bm-border);border-radius:9px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.bm-test.locked{opacity:.65;background:#f8fafc}.bm-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:13px}.bm-stat{background:linear-gradient(145deg,#e7f0ff,#d9e7fa);border:1px solid #c5d7ef;border-radius:10px;padding:10px}.bm-stat span{display:block;color:var(--bm-muted);font-size:10.5px}.bm-stat b{display:block;font-size:14px;margin-top:4px}.bm-notice{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:13px}.bm-help{font-size:11.5px;color:var(--bm-muted);margin-top:8px;line-height:1.5}.bm-hidden{display:none!important}
-.bm-actions-card{background:linear-gradient(145deg,#e6efff 0%,#d7e6fb 55%,#cbdcf5 100%);border:1px solid #b6cbea;box-shadow:0 8px 0 #b9cce8,0 13px 25px rgba(15,55,115,.13);transform:translateY(-1px)}
-.bm-actions{gap:16px}.bm-action{position:relative;min-height:91px;padding:17px 18px;border:1px solid #d7e3f4;border-radius:15px;background:linear-gradient(145deg,#f9fbff 0%,#eaf2ff 100%);box-shadow:0 5px 0 #dce6f4,0 9px 17px rgba(20,55,105,.08);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease,background .18s ease}
-.bm-action:hover{transform:translateY(-4px);border-color:#8eb5ed;box-shadow:0 8px 0 #d6e3f5,0 15px 22px rgba(20,55,105,.13);background:linear-gradient(145deg,#f5f9ff,#dceaff)}
-.bm-action:active{transform:translateY(1px);box-shadow:0 2px 0 #dce6f4,0 4px 8px rgba(20,55,105,.08)}
-.bm-action.active{border:1px solid #2563eb;background:linear-gradient(145deg,#d7e8ff,#c3dcff);box-shadow:inset 0 0 0 1px #8bb7f2,0 5px 0 #b8cfee,0 12px 20px rgba(37,99,235,.16);transform:translateY(-2px)}
-.bm-action .ico{width:48px;height:48px;border-radius:13px;box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 4px 8px rgba(15,40,80,.09)}
-.bm-action.add{border-top:3px solid #22a06b}.bm-action.remove{border-top:3px solid #d99a27}.bm-action.cancel{border-top:3px solid #e05252}
-.bm-workspace{display:grid;grid-template-columns:minmax(245px,285px) minmax(0,1fr);gap:16px;align-items:start;margin-top:17px}.bm-workspace.bm-hidden{display:none!important}
-.bm-queue-side{background:linear-gradient(160deg,#e5efff,#d6e5fa);border-color:#bfd1eb;position:sticky;top:14px;margin-bottom:0;padding:14px 12px;max-height:calc(100vh - 28px);display:flex;flex-direction:column;box-shadow:0 8px 22px rgba(15,45,90,.08)}
-.bm-queue-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.bm-queue-heading h2{margin:0;font-size:15px}.bm-queue-heading h2 i{color:var(--bm-blue2);margin-right:6px}.bm-queue-count{font-size:9px;letter-spacing:.7px;font-weight:900;color:#166534;background:#dcfce7;padding:4px 7px;border-radius:20px}
-.bm-queue-search{gap:5px}.bm-queue-search input{min-width:0;padding:10px 9px;font-size:12px}.bm-queue-search .bm-btn{padding:9px 10px}.bm-queue-list{overflow-y:auto;max-height:calc(100vh - 230px);display:flex;flex-direction:column;gap:7px;padding:2px 3px 5px}
-.bm-queue-item{width:100%;text-align:left;border:1px solid #e0e8f4;border-radius:10px;padding:10px;background:linear-gradient(145deg,#f4f8ff,#e5efff);cursor:pointer;color:var(--bm-text);box-shadow:0 2px 5px rgba(20,50,100,.04);transition:.15s}
-.bm-queue-item:hover{border-color:#8eb5ed;transform:translateY(-1px);box-shadow:0 5px 11px rgba(20,50,100,.09)}.bm-queue-item.selected{border:1px solid #4c8ee8;background:linear-gradient(145deg,#cfe3ff,#b9d5fb);box-shadow:inset 0 0 0 1px #b5d1f5,0 3px 8px rgba(37,99,235,.1)}
-.bm-qi-top{display:flex;justify-content:space-between;gap:6px;align-items:center}.bm-qi-name{font-size:12px;font-weight:800;line-height:1.3}.bm-qi-ref{font-size:10px;color:var(--bm-blue);font-weight:800;white-space:nowrap}.bm-qi-meta{font-size:10px;color:var(--bm-muted);margin-top:4px}.bm-qi-bottom{display:flex;justify-content:space-between;gap:6px;align-items:center;margin-top:7px;padding-top:6px;border-top:1px solid #e8eef7}.bm-qi-balance{font-size:10.5px;font-weight:800}.bm-qi-status{font-size:9px;font-weight:800;border-radius:20px;padding:3px 6px;background:#e2e8f0;color:#475569}.bm-qi-status.paid{background:#dcfce7;color:#166534}.bm-qi-status.partial{background:#fef3c7;color:#92400e}.bm-qi-status.due{background:#fee2e2;color:#991b1b}.bm-main-column{min-width:0;display:flex;flex-direction:column;gap:13px}.bm-main-column>.bm-card{margin:0}.bm-selected-card{border-top:3px solid var(--bm-blue2);background:linear-gradient(145deg,#f1f6ff,#e1edff)}.bm-selected-head{display:flex;align-items:center;gap:11px}.bm-selected-head h2{margin:0 0 4px}.bm-patient-avatar{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#dceaff,#bcd5f7);color:#174b91;box-shadow:0 4px 9px rgba(25,75,145,.12)}.bm-summary{margin-top:14px}.bm-stat{background:linear-gradient(145deg,#eaf2ff,#dce9fb);box-shadow:0 2px 5px rgba(20,50,100,.04)}.bm-assigned-wrap{margin-top:12px}.bm-assigned-wrap>.bm-test-list{margin-bottom:0}
-@media(max-width:850px){body{padding:10px}.bm-card{padding:14px}.bm-actions{grid-template-columns:1fr}.bm-grid{grid-template-columns:1fr}.bm-summary{grid-template-columns:repeat(2,1fr)}.bm-head h1{font-size:20px}.bm-search{flex-wrap:nowrap}.bm-workspace{grid-template-columns:1fr}.bm-queue-side{position:relative;top:auto;max-height:none}.bm-queue-list{max-height:260px}.bm-queue-search .bm-btn{flex:0 0 auto}}
+.bm{--ac:var(--sk-head,#0d47a1);--ac-soft:color-mix(in srgb,var(--ac) 9%,#fff);--ac-mid:color-mix(in srgb,var(--ac) 22%,#fff);--tx:#1e293b;--mu:#64748b;--bd:#dbe4f0;--ok:#15803d;--warn:#b45309;--bad:#dc2626;color:var(--tx);font-family:inherit}
+.bm *{box-sizing:border-box}
+.bm-hidden{display:none!important}
+.bm-sub{margin:0 0 14px;color:var(--mu);font-size:13px}
+.bm-layout{display:grid;grid-template-columns:minmax(270px,320px) minmax(0,1fr);gap:16px;align-items:start}
+.bm-card{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:16px 18px;box-shadow:0 2px 10px rgba(15,40,90,.06)}
+.bm-card h2{margin:0 0 4px;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px}
+.bm-card h2 i{color:var(--ac)}
+.bm-queue{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100vh - 110px)}
+.bm-search{display:flex;gap:6px;margin:8px 0 10px}
+.bm-search input,.bm-field input,.bm-field textarea{width:100%;border:1px solid #cbd5e1;border-radius:9px;padding:10px 12px;font-size:13.5px;font-family:inherit;background:#fff;color:var(--tx);outline:none}
+.bm-search input:focus,.bm-field input:focus,.bm-field textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--ac-mid)}
+.bm-field{margin-bottom:12px}.bm-field label{display:block;font-size:12px;font-weight:700;margin-bottom:5px;color:var(--mu)}.bm-field textarea{min-height:70px;resize:vertical}
+.bm-btn{border:0;border-radius:9px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-family:inherit;white-space:nowrap;transition:filter .15s,transform .05s}
+.bm-btn:hover:not(:disabled){filter:brightness(.95)}.bm-btn:active:not(:disabled){transform:translateY(1px)}.bm-btn:disabled{opacity:.5;cursor:not-allowed}
+.bm-primary{background:var(--ac);color:#fff}.bm-soft{background:var(--ac-soft);color:var(--ac);border:1px solid var(--ac-mid)}
+.bm-green{background:#dcfce7;color:#166534}.bm-orange{background:#ffedd5;color:#9a3412}.bm-red{background:#fee2e2;color:#b91c1c}.bm-solid-red{background:var(--bad);color:#fff}
+.bm-list{overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding:2px;min-height:60px}
+.bm-qi{width:100%;text-align:left;border:1px solid var(--bd);border-radius:10px;padding:10px 11px;background:#fff;cursor:pointer;color:var(--tx);font-family:inherit;transition:border-color .15s,background .15s}
+.bm-qi:hover{border-color:var(--ac);background:var(--ac-soft)}.bm-qi.sel{border:2px solid var(--ac);background:var(--ac-soft);padding:9px 10px}
+.bm-qi-top,.bm-qi-bot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bm-qi-name{font-size:13px;font-weight:800}.bm-qi-ref{font-size:11px;font-weight:800;color:var(--ac);white-space:nowrap}
+.bm-qi-meta{font-size:11px;color:var(--mu);margin:3px 0 6px}.bm-qi-bot{font-size:11.5px;font-weight:700}
+.bm-chip{display:inline-block;border-radius:20px;padding:3px 9px;font-size:10.5px;font-weight:800;background:#e2e8f0;color:#475569}
+.bm-chip.paid{background:#dcfce7;color:#166534}.bm-chip.partial{background:#fef3c7;color:#92400e}.bm-chip.due{background:#fee2e2;color:#991b1b}.bm-chip.overpaid{background:#ffedd5;color:#9a3412}.bm-chip.lock{background:#e2e8f0;color:#475569}
+.bm-empty{text-align:center;color:var(--mu);padding:26px 10px;font-size:13px}
+.bm-placeholder{text-align:center;padding:60px 20px;color:var(--mu)}.bm-placeholder i{font-size:38px;color:var(--ac-mid);display:block;margin-bottom:12px}.bm-placeholder b{display:block;color:var(--tx);font-size:16px;margin-bottom:4px}
+.bm-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.bm-phead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bm-avatar{width:44px;height:44px;border-radius:12px;background:var(--ac-soft);color:var(--ac);display:grid;place-items:center;font-size:18px;border:1px solid var(--ac-mid)}
+.bm-phead h2{margin:0;font-size:17px}.bm-meta{font-size:12px;color:var(--mu);margin-top:3px}
+.bm-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:14px}
+.bm-stat{background:var(--ac-soft);border:1px solid var(--ac-mid);border-radius:10px;padding:9px 11px}
+.bm-stat span{display:block;font-size:10.5px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.3px}.bm-stat b{display:block;font-size:14.5px;margin-top:3px;font-variant-numeric:tabular-nums}
+.bm-stat.hot{background:#fff7ed;border-color:#fdba74}.bm-stat.hot b{color:#9a3412}
+.bm-banner{border-radius:10px;padding:11px 14px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;border:1px solid}
+.bm-banner.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}.bm-banner.warn{background:#fff7ed;border-color:#fdba74;color:#9a3412}.bm-banner.err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+.bm-banner a{color:inherit;text-decoration:underline;font-weight:800}
+.bm-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--bd);padding-bottom:12px;margin-bottom:14px}
+.bm-tab{border:1px solid var(--bd);background:#fff;color:var(--tx);border-radius:10px;padding:9px 15px;font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;font-family:inherit}
+.bm-tab:hover{border-color:var(--ac);background:var(--ac-soft)}
+.bm-tab.on{background:var(--ac);color:#fff;border-color:var(--ac)}.bm-tab.cancel.on{background:var(--bad);border-color:var(--bad)}
+.bm-tab .cnt{background:rgba(0,0,0,.12);border-radius:20px;padding:1px 8px;font-size:11px}
+.bm-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--bd);border-radius:10px;padding:10px 12px;background:#fff}
+.bm-row.locked{background:#f8fafc}.bm-row.just{border-color:#86efac;background:#f0fdf4}
+.bm-row b{font-size:13.5px}.bm-row small{display:block;color:var(--mu);font-size:11.5px;margin-top:2px}
+.bm-price{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
+.bm-help{margin-top:10px;font-size:12px;color:var(--mu)}
+.bm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bm-toast{position:fixed;right:20px;bottom:20px;z-index:9999;max-width:380px;border-radius:12px;padding:12px 16px;font-size:13px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.2);display:flex;gap:10px;align-items:flex-start}
+.bm-toast.ok{background:#14532d;color:#fff}.bm-toast.bad{background:#7f1d1d;color:#fff}
+.bm-modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px}
+.bm-modal{background:#fff;border-radius:16px;width:100%;max-width:460px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.bm-modal h3{margin:0 0 6px;font-size:17px;display:flex;align-items:center;gap:9px}.bm-modal p{margin:0 0 12px;font-size:13px;color:var(--mu)}
+.bm-impact{background:#f8fafc;border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px}
+.bm-impact div{display:flex;justify-content:space-between;padding:2px 0}.bm-impact .big{font-weight:800;border-top:1px dashed var(--bd);margin-top:5px;padding-top:7px}
+.bm-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.bm-chips button{border:1px solid var(--bd);background:#fff;border-radius:20px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-family:inherit;color:var(--tx)}.bm-chips button:hover{background:var(--ac-soft);border-color:var(--ac)}
+.bm-mact{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+@media(max-width:980px){.bm-layout{grid-template-columns:1fr}.bm-queue{position:relative;top:auto;max-height:none}.bm-list{max-height:260px}.bm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.bm-grid2{grid-template-columns:1fr}.bm-toast{left:12px;right:12px;max-width:none}}
 </style></head><body><main class="bm">
-<a class="bm-back" href="/dashboard">&larr; Back to Dashboard</a>
-<header class="bm-head"><div class="bm-head-ico"><i class="fa-solid fa-sliders"></i></div><div><h1>Bill &amp; Test Management</h1><p>Search a registered patient, select the visit, then manage assigned tests or the full registration.</p></div></header>
+<p class="bm-sub">Search a registered patient, then add tests, remove tests or cancel the whole registration. Every change is recalculated in the bill and saved in the audit log.</p>
 __MSG__
-<section class="bm-card bm-actions-card"><h2>Choose Management Action</h2><p class="bm-sub">Select what you need to do. The patient queue will appear after you choose an action.</p><div class="bm-actions" id="bmTopActions">
-<button class="bm-action add" data-action="add"><span class="ico"><i class="fa-solid fa-plus"></i></span><span><b>Add Tests</b><small>Assign additional investigations</small></span></button>
-<button class="bm-action remove" data-action="remove"><span class="ico"><i class="fa-solid fa-minus"></i></span><span><b>Remove Tests</b><small>Remove an unprocessed assigned test</small></span></button>
-<button class="bm-action cancel" data-action="cancel"><span class="ico"><i class="fa-solid fa-ban"></i></span><span><b>Cancel Registration</b><small>Cancel the complete visit / bill</small></span></button>
-</div></section>
-<div class="bm-workspace bm-hidden" id="bmWorkspace">
-<aside class="bm-card bm-queue-side" id="bmQueueCard"><div class="bm-queue-heading"><h2><i class="fa-solid fa-users"></i> Patient Queue</h2><span class="bm-queue-count">ACTIVE</span></div><p class="bm-sub">Search and select a patient.</p>
-<div class="bm-search bm-queue-search"><input id="bmSearch" type="search" placeholder="Name / bill no. / phone..." autocomplete="off"><button class="bm-btn bm-primary" id="bmSearchBtn" title="Search"><i class="fa-solid fa-magnifying-glass"></i></button><button class="bm-btn bm-soft" id="bmResetBtn" title="Reset"><i class="fa-solid fa-rotate-left"></i></button></div>
-<div class="bm-queue-list" id="bmQueue"><div class="bm-empty">Loading patient queue...</div></div>
-<div class="bm-help">Cancelled registrations are excluded.</div></aside>
-<div class="bm-main-column">
-<section class="bm-card bm-selected-card bm-hidden" id="bmSelected"><div class="bm-selected-head"><div class="bm-patient-avatar"><i class="fa-solid fa-user"></i></div><div><h2 id="bmPatientTitle">Selected Patient</h2><div class="bm-muted" id="bmPatientMeta"></div></div></div><div class="bm-summary" id="bmSummary"></div><div class="bm-assigned-wrap" id="bmAssignedTests"></div></section>
-<section class="bm-card bm-work" id="bmAddPanel"><h2><i class="fa-solid fa-plus-circle" style="color:#15803d"></i> Add Tests</h2><p class="bm-sub">Only tests not already assigned to this patient will be available.</p><div class="bm-grid"><div class="bm-field"><label>Find a test</label><input id="bmTestSearch" placeholder="Search test name..."></div><div class="bm-field"><label>Reason / Note (optional)</label><input id="bmAddReason" placeholder="e.g. Doctor requested additional test"></div></div><div id="bmAvailableTests" class="bm-test-list"></div><div class="bm-help">The bill total and balance are recalculated from the existing assigned-test and payment records after adding.</div></section>
-<section class="bm-card bm-work" id="bmRemovePanel"><h2><i class="fa-solid fa-minus-circle" style="color:#b7791f"></i> Remove Tests</h2><p class="bm-sub">Select an assigned test and provide a reason. Tests with saved results or verification are locked.</p><div class="bm-field"><label>Reason for removal (required)</label><textarea id="bmRemoveReason" placeholder="Enter why this test must be removed..."></textarea></div><div id="bmRemoveTests" class="bm-test-list"></div><div class="bm-help">Removed test details are retained in the management audit log. If the change creates an overpayment, process the refund through Cashier Billing.</div></section>
-<section class="bm-card bm-work" id="bmCancelPanel"><h2><i class="fa-solid fa-triangle-exclamation" style="color:#dc2626"></i> Cancel Registration</h2><p class="bm-sub">This cancels the entire patient visit. The patient and historical data are not deleted.</p><div class="bm-field"><label>Cancellation reason (required)</label><textarea id="bmCancelReason" placeholder="Enter the reason for cancelling this registration..."></textarea></div><div class="bm-help">The registration will be excluded from active sales reports. Existing payments remain in the ledger and any refund is recorded as a separate refund transaction.</div><button class="bm-btn bm-red" id="bmCancelConfirm" style="margin-top:13px"><i class="fa-solid fa-ban"></i> Confirm Registration Cancellation</button></section>
+<div class="bm-layout">
+<aside class="bm-card bm-queue">
+<h2><i class="fa-solid fa-users"></i> Patients</h2>
+<div class="bm-search"><input id="bmSearch" type="search" placeholder="Name / bill no. / phone..." autocomplete="off"><button class="bm-btn bm-soft" id="bmResetBtn" title="Clear search" type="button"><i class="fa-solid fa-rotate-left"></i></button></div>
+<div class="bm-list" id="bmQueue"><div class="bm-empty">Loading patients...</div></div>
+<div class="bm-help">Latest 80 active patients shown. Cancelled registrations are excluded.</div>
+</aside>
+<div class="bm-main">
+<section class="bm-card bm-placeholder" id="bmPlaceholder"><i class="fa-solid fa-hand-pointer"></i><b>Select a patient</b>Pick a patient from the list to manage their bill and tests.</section>
+<section class="bm-card bm-hidden" id="bmSelected">
+<div class="bm-phead"><div class="bm-avatar"><i class="fa-solid fa-user"></i></div><div style="min-width:0"><h2 id="bmPatientTitle"></h2><div class="bm-meta" id="bmPatientMeta"></div></div><span id="bmStatusChip" style="margin-left:auto"></span></div>
+<div class="bm-stats" id="bmSummary"></div>
+</section>
+<section class="bm-card bm-hidden" id="bmWork">
+<div id="bmAlert"></div>
+<div class="bm-tabs" id="bmTabs">
+<button type="button" class="bm-tab" data-tab="add"><i class="fa-solid fa-plus"></i> Add Tests</button>
+<button type="button" class="bm-tab" data-tab="remove"><i class="fa-solid fa-minus"></i> Remove Tests <span class="cnt" id="bmCnt">0</span></button>
+<button type="button" class="bm-tab cancel" data-tab="cancel"><i class="fa-solid fa-ban"></i> Cancel Registration</button>
+</div>
+<div id="bmPaneAdd">
+<div class="bm-grid2"><div class="bm-field"><label>Find a test</label><input id="bmTestSearch" placeholder="Search test name..." autocomplete="off"></div><div class="bm-field"><label>Note (optional)</label><input id="bmAddReason" placeholder="e.g. Doctor requested additional test" maxlength="200"></div></div>
+<div class="bm-list" id="bmAvailable" style="max-height:420px"></div>
+<div class="bm-help">Only tests not already on this bill are listed. Current list price is used and the bill total and balance update straight away.</div>
+</div>
+<div id="bmPaneRemove" class="bm-hidden"><div class="bm-list" id="bmAssigned"></div><div class="bm-help">Tests with saved or verified results are locked. A bill must keep at least one test. You will be asked for a reason before anything is removed.</div></div>
+<div id="bmPaneCancel" class="bm-hidden">
+<div class="bm-banner warn"><i class="fa-solid fa-triangle-exclamation"></i> This cancels the complete visit. Patient history is kept, but the bill is removed from active sales reports.</div>
+<div class="bm-help" id="bmCancelInfo" style="margin:0 0 12px"></div>
+<button type="button" class="bm-btn bm-solid-red" id="bmCancelBtn"><i class="fa-solid fa-ban"></i> Cancel This Registration</button>
+</div>
+</section>
 </div></div>
-<div id="bmToast" class="bm-notice bm-hidden" role="status"></div>
+<div id="bmToast" class="bm-toast bm-hidden" role="status"></div>
 </main>
 <script>
 (function(){
-const $=id=>document.getElementById(id);let selectedPid=null,selectedBill=null,queueTimer=null,activeAction=null;
+const CAN_BILL=__CANBILL__;
+const $=id=>document.getElementById(id);
+let pid=null,bill=null,tab='add',qTimer=null,tTimer=null,busy=false,justAdded=null;
 const money=n=>'Rs. '+Number(n||0).toLocaleString('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function toast(msg,bad){$('bmToast').textContent=msg;$('bmToast').classList.remove('bm-hidden');$('bmToast').style.background=bad?'#fff1f2':'#eff6ff';$('bmToast').style.color=bad?'#9f1239':'#1e40af';window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});}
-async function api(url,opts){const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...opts});let d;try{d=await r.json()}catch(e){throw new Error('Server returned an unexpected response.')}if(!r.ok||d.ok===false)throw new Error(d.error||'Request failed.');return d;}
-function statusClass(s){return s==='Paid'?'paid':(s==='Partial'?'partial':(s==='Legacy'?'legacy':(s==='Overpaid'?'overpaid':'due')));}
-async function loadQueue(q){$('bmQueue').innerHTML='<div class="bm-empty">Searching patients...</div>';try{const d=await api('/api/management/patients?q='+encodeURIComponent(q||''));if(!d.patients.length){$('bmQueue').innerHTML='<div class="bm-empty">No active patients found.</div>';return;} $('bmQueue').innerHTML=d.patients.map(p=>`<button type="button" class="bm-queue-item ${selectedPid===Number(p.pid)?'selected':''}" data-pid="${p.pid}"><span class="bm-qi-top"><span class="bm-qi-name">${esc(p.name)}</span><span class="bm-qi-ref">${esc(p.ref)}</span></span><span class="bm-qi-meta">${esc(p.gender)} · ${esc(p.age)} · ${esc(p.phone||'No phone')}</span><span class="bm-qi-bottom"><span class="bm-qi-balance">Balance ${money(p.due)}</span><span class="bm-qi-status ${statusClass(p.status)}">${esc(p.status)}</span></span></button>`).join('');}catch(e){$('bmQueue').innerHTML='<div class="bm-empty">'+esc(e.message)+'</div>';}}
-function summary(b){$('bmSummary').innerHTML=[['Bill Total',money(b.gross)],['Paid',money(b.paid)],['Balance',money(b.due)],['Payment Status',b.status]].map(x=>`<div class="bm-stat"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('');}
-function renderAssigned(b){$('bmAssignedTests').innerHTML='<b style="font-size:12px">Currently assigned tests</b><div class="bm-test-list">'+ (b.tests.length?b.tests.map(t=>`<div class="bm-test ${t.locked?'locked':''}"><span><b>${esc(t.name)}</b><div class="bm-muted">${esc(t.dept||'General')} · ${money(t.price)} ${t.locked?' · Result entered / locked':''}</div></span><span class="bm-muted">${t.locked?'Locked':'Assigned'}</span></div>`).join(''):'<div class="bm-empty">No tests assigned.</div>')+'</div>'; }
-async function selectPatient(pid){try{const b=await api('/api/management/patient/'+pid);selectedPid=Number(pid);selectedBill=b;$('bmSelected').classList.remove('bm-hidden');$('bmPatientTitle').textContent=b.name+' — '+b.ref;$('bmPatientMeta').textContent='Registered: '+b.registered+' · Phone: '+(b.phone||'—')+' · Doctor: '+(b.doctor||'—')+' · Center: '+(b.center||'—');summary(b);renderAssigned(b);document.querySelectorAll('#bmQueue .bm-queue-item[data-pid]').forEach(r=>r.classList.toggle('selected',Number(r.dataset.pid)===selectedPid));document.querySelectorAll('#bmTopActions .bm-action').forEach(x=>x.classList.toggle('active',x.dataset.action===activeAction));document.querySelectorAll('.bm-work').forEach(x=>x.classList.remove('show'));if(activeAction)showAction(activeAction);await loadAvailableTests('');}catch(e){toast(e.message,true);}}
-async function refreshSelected(){if(!selectedPid)return;await selectPatient(selectedPid);await loadQueue($('bmSearch').value.trim());}
-async function loadAvailableTests(q){if(!selectedPid)return;try{const d=await api('/api/management/tests?patient_id='+selectedPid+'&q='+encodeURIComponent(q||''));$('bmAvailableTests').innerHTML=d.tests.length?d.tests.map(t=>`<div class="bm-test"><span><b>${esc(t.name)}</b><div class="bm-muted">${esc(t.dept||'General')} · ${money(t.price)}</div></span><button class="bm-btn bm-green" data-add="${t.id}"><i class="fa-solid fa-plus"></i> Add</button></div>`).join(''):'<div class="bm-empty">No unassigned tests match this search.</div>';}catch(e){$('bmAvailableTests').innerHTML='<div class="bm-empty">'+esc(e.message)+'</div>';}}
-function showAction(a){activeAction=a;document.querySelectorAll('#bmTopActions .bm-action').forEach(x=>x.classList.toggle('active',x.dataset.action===a));document.querySelectorAll('.bm-work').forEach(x=>x.classList.remove('show'));$('bm'+a[0].toUpperCase()+a.slice(1)+'Panel').classList.add('show');if(a==='remove'){const b=selectedBill;$('bmRemoveTests').innerHTML=b.tests.length?b.tests.map(t=>`<div class="bm-test ${t.locked?'locked':''}"><span><b>${esc(t.name)}</b><div class="bm-muted">${money(t.price)} ${t.locked?' · Result saved/verified — cannot remove':''}</div></span><button class="bm-btn bm-orange" data-remove="${t.row_id}" ${t.locked?'disabled':''}>Remove</button></div>`).join(''):'<div class="bm-empty">No assigned tests.</div>';}}
-$('bmSearchBtn').addEventListener('click',()=>loadQueue($('bmSearch').value.trim()));$('bmSearch').addEventListener('input',()=>{clearTimeout(queueTimer);queueTimer=setTimeout(()=>loadQueue($('bmSearch').value.trim()),250);});$('bmResetBtn').addEventListener('click',()=>{$('bmSearch').value='';loadQueue('');});$('bmQueue').addEventListener('click',e=>{const r=e.target.closest('.bm-queue-item[data-pid]');if(r)selectPatient(r.dataset.pid);});
-document.querySelectorAll('#bmTopActions .bm-action').forEach(b=>b.addEventListener('click',()=>{activeAction=b.dataset.action;$('bmWorkspace').classList.remove('bm-hidden');$('bmSelected').classList.add('bm-hidden');document.querySelectorAll('.bm-work').forEach(x=>x.classList.remove('show'));selectedPid=null;selectedBill=null;document.querySelectorAll('#bmTopActions .bm-action').forEach(x=>x.classList.toggle('active',x===b));loadQueue($('bmSearch').value.trim());$('bmWorkspace').scrollIntoView({behavior:'smooth',block:'start'});}));$('bmTestSearch').addEventListener('input',()=>{clearTimeout(queueTimer);queueTimer=setTimeout(()=>loadAvailableTests($('bmTestSearch').value.trim()),250);});
-$('bmAvailableTests').addEventListener('click',async e=>{const b=e.target.closest('[data-add]');if(!b)return;const testId=Number(b.dataset.add);b.disabled=true;try{await api('/api/management/add-test',{method:'POST',body:JSON.stringify({patient_id:selectedPid,test_id:testId,reason:$('bmAddReason').value.trim()})});toast('Test added successfully. Bill totals refreshed.',false);$('bmAddReason').value='';await refreshSelected();showAction('add');}catch(err){toast(err.message,true);b.disabled=false;}});
-$('bmRemoveTests').addEventListener('click',async e=>{const b=e.target.closest('[data-remove]');if(!b)return;const reason=$('bmRemoveReason').value.trim();if(!reason){toast('Please enter the reason for removing this test.',true);$('bmRemoveReason').focus();return;}if(!confirm('Remove this test from the selected patient?'))return;b.disabled=true;try{await api('/api/management/remove-test',{method:'POST',body:JSON.stringify({patient_id:selectedPid,row_id:Number(b.dataset.remove),reason})});toast('Test removed. Audit record saved and bill totals refreshed.',false);$('bmRemoveReason').value='';await refreshSelected();showAction('remove');}catch(err){toast(err.message,true);b.disabled=false;}});
-$('bmCancelConfirm').addEventListener('click',async()=>{const reason=$('bmCancelReason').value.trim();if(!reason){toast('Please enter a cancellation reason.',true);$('bmCancelReason').focus();return;}if(!confirm('FINAL CONFIRMATION: Cancel the complete registration for '+(selectedBill?.name||'this patient')+'? This action cannot be undone from this screen.'))return;const b=$('bmCancelConfirm');b.disabled=true;try{await api('/api/management/cancel/'+selectedPid,{method:'POST',body:JSON.stringify({reason})});toast('Registration cancelled. The patient history and audit record have been retained.',false);selectedPid=null;selectedBill=null;$('bmSelected').classList.add('bm-hidden');document.querySelectorAll('.bm-work').forEach(x=>x.classList.remove('show'));$('bmWorkspace').classList.remove('bm-hidden');$('bmCancelReason').value='';await loadQueue($('bmSearch').value.trim());}catch(err){toast(err.message,true);}finally{b.disabled=false;}});
-// The queue is intentionally hidden until the user chooses one of the three actions.
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const chipCls=s=>({Paid:'paid',Partial:'partial',Legacy:'',Overpaid:'overpaid'}[s]||'due');
+let toastT=null;
+function toast(msg,bad){const t=$('bmToast');t.className='bm-toast '+(bad?'bad':'ok');t.innerHTML='<i class="fa-solid '+(bad?'fa-circle-exclamation':'fa-circle-check')+'"></i><span>'+esc(msg)+'</span>';clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add('bm-hidden'),bad?6000:4000);}
+async function api(url,opts){let r,d;try{r=await fetch(url,Object.assign({credentials:'same-origin',headers:{'Content-Type':'application/json'}},opts||{}));}catch(e){throw new Error('Cannot reach the server. Check the connection and try again.');}
+ try{d=await r.json();}catch(e){throw new Error('Server returned an unexpected response.');}
+ if(!r.ok||d.ok===false)throw new Error(d.error||'Request failed.');return d;}
+
+/* ---------- confirm modal (replaces browser confirm()) ---------- */
+function ask(o){return new Promise(res=>{
+ const bg=document.createElement('div');bg.className='bm-modal-bg';
+ const chips=(o.chips||[]).map(c=>'<button type="button" data-chip="'+esc(c)+'">'+esc(c)+'</button>').join('');
+ bg.innerHTML='<div class="bm-modal" role="dialog" aria-modal="true"><h3>'+o.title+'</h3><p>'+(o.text||'')+'</p>'+(o.impact||'')+(o.reason?'<div class="bm-field" style="margin-bottom:0"><label>'+esc(o.reasonLabel||'Reason (required)')+'</label>'+(chips?'<div class="bm-chips">'+chips+'</div>':'')+'<textarea id="bmMReason" maxlength="300" placeholder="'+esc(o.placeholder||'')+'"></textarea></div>':'')+'<div class="bm-mact"><button type="button" class="bm-btn bm-soft" data-x="0">Back</button><button type="button" class="bm-btn '+(o.btn||'bm-primary')+'" data-x="1">'+o.ok+'</button></div></div>';
+ document.body.appendChild(bg);const ta=bg.querySelector('#bmMReason');if(ta)ta.focus();
+ const close=v=>{document.removeEventListener('keydown',key);bg.remove();res(v);};
+ function key(e){if(e.key==='Escape')close(null);}document.addEventListener('keydown',key);
+ bg.addEventListener('click',e=>{if(e.target===bg)return close(null);const c=e.target.closest('[data-chip]');if(c&&ta){ta.value=c.dataset.chip;ta.focus();return;}
+  const x=e.target.closest('[data-x]');if(!x)return;if(x.dataset.x==='0')return close(null);
+  if(o.reason){const v=ta.value.trim();if(!v){ta.style.borderColor='#dc2626';ta.focus();return;}close({reason:v});}else close({reason:''});});
+});}
+
+/* ---------- patient queue ---------- */
+async function loadQueue(q){
+ const box=$('bmQueue');
+ try{const d=await api('/api/management/patients?q='+encodeURIComponent(q||''));
+  if(!d.patients.length){box.innerHTML='<div class="bm-empty">No active patients found.</div>';return;}
+  box.innerHTML=d.patients.map(p=>'<button type="button" class="bm-qi'+(pid===Number(p.pid)?' sel':'')+'" data-pid="'+p.pid+'"><span class="bm-qi-top"><span class="bm-qi-name">'+esc(p.name)+'</span><span class="bm-qi-ref">'+esc(p.ref)+(p.manual_bill_no?' / '+esc(p.manual_bill_no):'')+'</span></span><div class="bm-qi-meta">'+esc(p.gender)+' · '+esc(p.age)+' · '+esc(p.phone||'No phone')+'</div><span class="bm-qi-bot"><span>Balance '+money(p.due)+'</span><span class="bm-chip '+chipCls(p.status)+'">'+esc(p.status)+'</span></span></button>').join('');
+ }catch(e){box.innerHTML='<div class="bm-empty">'+esc(e.message)+'</div>';}
+}
+
+/* ---------- selected patient ---------- */
+function paint(b){
+ bill=b;
+ $('bmPlaceholder').classList.add('bm-hidden');$('bmSelected').classList.remove('bm-hidden');$('bmWork').classList.remove('bm-hidden');
+ $('bmPatientTitle').textContent=b.name;
+ $('bmPatientMeta').textContent=b.ref+(b.manual_bill_no?' / '+b.manual_bill_no:'')+' · '+(b.gender||'—')+' · '+(b.age||'—')+' · Registered '+b.registered+' · Phone '+(b.phone||'—')+' · Doctor '+(b.doctor||'—')+' · Center '+(b.center||'—');
+ $('bmStatusChip').innerHTML='<span class="bm-chip '+chipCls(b.status)+'">'+esc(b.status)+'</span>';
+ const hot=b.due>0.005||b.due<-0.005;
+ $('bmSummary').innerHTML=[['Bill total',money(b.gross)],['Discount',money(b.discount)],['Net payable',money(b.net)],['Paid',money(b.paid)],[b.due<-0.005?'Refund due':'Balance',money(Math.abs(b.due))]].map((x,i)=>'<div class="bm-stat'+(i===4&&hot?' hot':'')+'"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('');
+ $('bmCnt').textContent=b.tests.length;
+ let al='';
+ if(b.due<-0.005)al='<div class="bm-banner warn"><i class="fa-solid fa-hand-holding-dollar"></i> The patient has paid '+money(-b.due)+' more than the current bill. Please refund it'+(CAN_BILL?' in <a href="/billing?pid='+b.pid+'">Cashier Billing</a>':' through the cashier')+'.</div>';
+ else if(b.due>0.005&&b.status!=='Legacy')al='<div class="bm-banner info"><i class="fa-solid fa-circle-info"></i> Balance to collect: '+money(b.due)+'.'+(CAN_BILL?' <a href="/billing?pid='+b.pid+'">Open in Cashier Billing</a>':'')+'</div>';
+ $('bmAlert').innerHTML=al;
+ $('bmCancelInfo').textContent=b.paid>0.005?'Payments of '+money(b.paid)+' are on this bill. Cancelling records a refund of that amount in the payment ledger.':'No payments have been taken on this bill.';
+ renderAssigned();
+ document.querySelectorAll('#bmQueue .bm-qi').forEach(r=>r.classList.toggle('sel',Number(r.dataset.pid)===pid));
+}
+function setTab(t){
+ tab=t;document.querySelectorAll('#bmTabs .bm-tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===t));
+ $('bmPaneAdd').classList.toggle('bm-hidden',t!=='add');$('bmPaneRemove').classList.toggle('bm-hidden',t!=='remove');$('bmPaneCancel').classList.toggle('bm-hidden',t!=='cancel');
+ if(t==='add')loadAvailable();
+}
+function renderAssigned(){
+ if(!bill)return;
+ $('bmAssigned').innerHTML=bill.tests.length?bill.tests.map(t=>'<div class="bm-row'+(t.locked?' locked':'')+'"><span><b>'+esc(t.name)+'</b><small>'+esc(t.dept||'General')+(t.locked?' · <span class="bm-chip lock"><i class="fa-solid fa-lock"></i> '+esc(t.lock_reason||'Result saved')+'</span>':'')+'</small></span><span style="display:flex;align-items:center;gap:12px"><span class="bm-price">'+money(t.price)+'</span><button type="button" class="bm-btn bm-orange" data-remove="'+t.row_id+'"'+(t.locked?' disabled title="Result saved - cannot remove"':'')+'><i class="fa-solid fa-minus"></i> Remove</button></span></div>').join(''):'<div class="bm-empty">No tests on this bill.</div>';
+}
+async function selectPatient(id,keepTab){
+ try{const b=await api('/api/management/patient/'+id);pid=Number(id);paint(b);if(!keepTab)setTab('add');else setTab(tab);}
+ catch(e){toast(e.message,true);}
+}
+async function loadAvailable(){
+ if(!pid)return;const box=$('bmAvailable');
+ try{const d=await api('/api/management/tests?patient_id='+pid+'&q='+encodeURIComponent($('bmTestSearch').value.trim()));
+  box.innerHTML=d.tests.length?d.tests.map(t=>'<div class="bm-row"><span><b>'+esc(t.name)+'</b><small>'+esc(t.dept||'General')+'</small></span><span style="display:flex;align-items:center;gap:12px"><span class="bm-price">'+money(t.price)+'</span><button type="button" class="bm-btn bm-green" data-add="'+t.id+'"><i class="fa-solid fa-plus"></i> Add</button></span></div>').join(''):'<div class="bm-empty">No unassigned tests match this search.</div>';
+ }catch(e){box.innerHTML='<div class="bm-empty">'+esc(e.message)+'</div>';}
+}
+
+/* ---------- actions ---------- */
+async function addTest(btn){
+ if(busy||!pid)return;busy=true;btn.disabled=true;
+ try{const d=await api('/api/management/add-test',{method:'POST',body:JSON.stringify({patient_id:pid,test_id:Number(btn.dataset.add),reason:$('bmAddReason').value.trim()})});
+  paint(d);$('bmAddReason').value='';toast('Added '+(d.changed?d.changed.test:'test')+' ('+money(d.changed?d.changed.price:0)+'). New bill total '+money(d.gross)+'.');
+  await loadAvailable();loadQueue($('bmSearch').value.trim());
+ }catch(e){toast(e.message,true);btn.disabled=false;}finally{busy=false;}
+}
+async function removeTest(btn){
+ if(busy||!bill)return;const t=bill.tests.find(x=>String(x.row_id)===btn.dataset.remove);if(!t)return;
+ if(bill.tests.length<=1){toast('A bill must keep at least one test. Use Cancel Registration to cancel the whole visit.',true);return;}
+ const newGross=Math.round((bill.gross-t.price)*100)/100,newNet=Math.max(0,newGross-Math.min(bill.discount,newGross)),newDue=Math.round((newNet-bill.paid)*100)/100;
+ const imp='<div class="bm-impact"><div><span>Test</span><b>'+esc(t.name)+'</b></div><div><span>Price removed</span><b>- '+money(t.price)+'</b></div><div><span>New bill total</span><b>'+money(newGross)+'</b></div><div class="big"><span>'+(newDue<-0.005?'Refund due to patient':'Balance after removal')+'</span><b>'+money(Math.abs(newDue))+'</b></div></div>';
+ const r=await ask({title:'<i class="fa-solid fa-circle-minus" style="color:#c2410c"></i> Remove this test?',text:'This takes the test off the patient\'s bill. The details are saved in the audit log.',impact:imp,reason:true,reasonLabel:'Reason for removal (required)',placeholder:'Why is this test being removed?',chips:['Patient declined','Entered by mistake','Duplicate test','Doctor request'],ok:'Remove Test',btn:'bm-solid-red'});
+ if(!r)return;busy=true;btn.disabled=true;
+ try{const d=await api('/api/management/remove-test',{method:'POST',body:JSON.stringify({patient_id:pid,row_id:Number(btn.dataset.remove),reason:r.reason})});
+  paint(d);toast('Removed '+t.name+'. New bill total '+money(d.gross)+'.');loadQueue($('bmSearch').value.trim());
+ }catch(e){toast(e.message,true);btn.disabled=false;}finally{busy=false;}
+}
+async function cancelReg(){
+ if(busy||!bill)return;
+ const imp='<div class="bm-impact"><div><span>Patient</span><b>'+esc(bill.name)+'</b></div><div><span>Bill</span><b>'+esc(bill.ref)+'</b></div><div class="big"><span>Refund recorded</span><b>'+money(Math.max(bill.paid,0))+'</b></div></div>';
+ const r=await ask({title:'<i class="fa-solid fa-triangle-exclamation" style="color:#dc2626"></i> Cancel this registration?',text:'This cannot be undone from this screen.',impact:imp,reason:true,reasonLabel:'Cancellation reason (required)',placeholder:'Why is this registration being cancelled?',chips:['Patient left','Registered by mistake','Duplicate registration'],ok:'Yes, Cancel Registration',btn:'bm-solid-red'});
+ if(!r)return;busy=true;$('bmCancelBtn').disabled=true;
+ try{await api('/api/management/cancel/'+pid,{method:'POST',body:JSON.stringify({reason:r.reason})});
+  toast('Registration cancelled. History and audit record are kept.');pid=null;bill=null;
+  $('bmSelected').classList.add('bm-hidden');$('bmWork').classList.add('bm-hidden');$('bmPlaceholder').classList.remove('bm-hidden');
+  await loadQueue($('bmSearch').value.trim());
+ }catch(e){toast(e.message,true);}finally{busy=false;$('bmCancelBtn').disabled=false;}
+}
+
+/* ---------- events ---------- */
+$('bmQueue').addEventListener('click',e=>{const b=e.target.closest('[data-pid]');if(b)selectPatient(b.dataset.pid);});
+$('bmTabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab);});
+$('bmAvailable').addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b)addTest(b);});
+$('bmAssigned').addEventListener('click',e=>{const b=e.target.closest('[data-remove]');if(b&&!b.disabled)removeTest(b);});
+$('bmCancelBtn').addEventListener('click',cancelReg);
+$('bmSearch').addEventListener('input',()=>{clearTimeout(qTimer);qTimer=setTimeout(()=>loadQueue($('bmSearch').value.trim()),300);});
+$('bmSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(qTimer);loadQueue($('bmSearch').value.trim());}});
+$('bmResetBtn').addEventListener('click',()=>{$('bmSearch').value='';loadQueue('');$('bmSearch').focus();});
+$('bmTestSearch').addEventListener('input',()=>{clearTimeout(tTimer);tTimer=setTimeout(loadAvailable,250);});
+loadQueue('');
 })();
 </script></body></html>"""
-    page = page.replace('__MSG__', msg_html)
+    page = page.replace('__MSG__', msg_html).replace('__CANBILL__', 'true' if can_bill else 'false')
     return HTMLResponse(content=page)
 
 
@@ -6441,7 +6593,7 @@ def patients_dashboard(
         return _render_cancel_bills_tab(conn, cursor, search, msg)
 
     if tab == "bill_test_management":
-        return _render_bill_test_management_page(conn, cursor, search, msg)
+        return _render_bill_test_management_page(conn, cursor, search, msg, can_bill=user_can(request, "cashier_billing"))
 
     # Shared WHERE clause, built once and reused for both the COUNT
     # query (for pagination) and the actual page fetch, so the two
@@ -13489,8 +13641,8 @@ def api_management_patients(request: Request, q: str = ""):
         params = []
         if q:
             like = f"%{q}%"
-            where += " AND (p.name LIKE ? OR p.phone LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ? OR ('KOL-' || printf('%04d', p.id)) LIKE ?)"
-            params.extend([like, like, like, like, like])
+            where += " AND (p.name LIKE ? OR p.phone LIKE ? OR p.manual_bill_no LIKE ? OR CAST(p.id AS TEXT) LIKE ? OR (? || printf('%04d', p.id)) LIKE ?)"
+            params.extend([like, like, like, like, f"{_BILLING_PREFIX}-", like])
         cur.execute(f"""
             SELECT p.id AS pid, p.title, p.name, p.phone, p.created_at, p.manual_bill_no,
                    p.age_years, p.age_months, p.age_days, p.gender,
@@ -13523,6 +13675,46 @@ def api_management_patients(request: Request, q: str = ""):
         conn.close()
 
 
+def _mgmt_lock_map(cur, pid):
+    """{assigned_row_id: reason} for tests that must NOT be removed: a saved or
+    typed result, saved parameter values, or a verified result."""
+    cols = {r[1] for r in cur.execute("PRAGMA table_info(patient_assigned_tests)").fetchall()}
+    sel = ["id", "test_id", "saved_at", "result"]
+    sel.append("COALESCE(verified,0) AS verified" if "verified" in cols else "0 AS verified")
+    sel.append("COALESCE(verified_at,'') AS verified_at" if "verified_at" in cols else "'' AS verified_at")
+    cur.execute(f"SELECT {', '.join(sel)} FROM patient_assigned_tests WHERE patient_id=?", (pid,))
+    rows = cur.fetchall()
+    with_params = set()
+    try:
+        cur.execute("SELECT DISTINCT test_id FROM patient_parameter_results "
+                    "WHERE patient_id=? AND TRIM(COALESCE(result_value,''))<>''", (pid,))
+        with_params = {int(r[0]) for r in cur.fetchall()}
+    except Exception:
+        pass
+    out = {}
+    for r in rows:
+        if bool(r["verified"]) or bool(r["verified_at"]):
+            out[int(r["id"])] = "Verified"
+        elif bool(r["saved_at"]) or bool(str(r["result"] or "").strip()):
+            out[int(r["id"])] = "Result saved"
+        elif r["test_id"] is not None and int(r["test_id"]) in with_params:
+            out[int(r["id"])] = "Result entered"
+    return out
+
+
+def _mgmt_bill(cur, pid):
+    """Bill for the management screen, with the lock state of every test."""
+    bill = _bill_load(cur, pid)
+    if not bill:
+        return None
+    locks = _mgmt_lock_map(cur, pid)
+    for test in bill.get("tests", []):
+        reason = locks.get(int(test["row_id"]))
+        test["locked"] = bool(reason)
+        test["lock_reason"] = reason or ""
+    return bill
+
+
 @app.get("/api/management/patient/{pid}")
 def api_management_patient(pid: int, request: Request):
     if not _management_allowed(request):
@@ -13535,12 +13727,7 @@ def api_management_patient(pid: int, request: Request):
             return _json_err("Patient not found.", 404)
         if flag[0]:
             return _json_err("This registration is already cancelled.")
-        bill = _bill_load(cur, pid)
-        cur.execute("SELECT id, COALESCE(verified,0) AS verified, COALESCE(verified_at,'') AS verified_at FROM patient_assigned_tests WHERE patient_id=?", (pid,))
-        verified_rows = {int(r["id"]): (bool(r["verified"]) or bool(r["verified_at"])) for r in cur.fetchall()}
-        for test in bill.get("tests", []):
-            test["locked"] = bool(test.get("locked")) or verified_rows.get(int(test["row_id"]), False)
-        return bill
+        return _mgmt_bill(cur, pid)
     finally:
         conn.close()
 
@@ -13554,7 +13741,7 @@ def api_management_tests(request: Request, patient_id: int, q: str = ""):
         cur.execute("SELECT 1 FROM patients WHERE id=? AND (is_cancelled IS NULL OR is_cancelled=0)", (patient_id,))
         if not cur.fetchone():
             return _json_err("Active patient not found.", 404)
-        sql = "SELECT id,test_name,COALESCE(price,0) AS price,COALESCE(department,'') AS dept FROM tests WHERE id NOT IN (SELECT test_id FROM patient_assigned_tests WHERE patient_id=?)"
+        sql = "SELECT id,test_name,COALESCE(price,0) AS price,COALESCE(department,'') AS dept FROM tests WHERE id NOT IN (SELECT test_id FROM patient_assigned_tests WHERE patient_id=? AND test_id IS NOT NULL)"
         params = [patient_id]
         if q.strip():
             sql += " AND test_name LIKE ?"
@@ -13568,6 +13755,7 @@ def api_management_tests(request: Request, patient_id: int, q: str = ""):
 
 @app.post("/api/management/add-test")
 async def api_management_add_test(request: Request):
+    import json as _json
     if not _management_allowed(request):
         return JSONResponse({"ok": False, "error": "You do not have permission to manage bills and tests."}, status_code=403)
     try:
@@ -13585,20 +13773,21 @@ async def api_management_add_test(request: Request):
             conn.rollback(); return _json_err("Patient not found.", 404)
         if patient[0]:
             conn.rollback(); return _json_err("This registration is cancelled.")
-        cur.execute("SELECT id,test_name FROM tests WHERE id=?", (test_id,))
+        cur.execute("SELECT id,test_name,COALESCE(price,0) AS price FROM tests WHERE id=?", (test_id,))
         test = cur.fetchone()
         if not test:
             conn.rollback(); return _json_err("Test not found.", 404)
-        cur.execute("SELECT 1 FROM patient_assigned_tests WHERE patient_id=? AND test_id=? LIMIT 1", (pid,test_id))
+        cur.execute("SELECT 1 FROM patient_assigned_tests WHERE patient_id=? AND test_id=? LIMIT 1", (pid, test_id))
         if cur.fetchone():
             conn.rollback(); return _json_err("This test is already assigned to this patient.")
-        cur.execute("INSERT INTO patient_assigned_tests (patient_id,test_id,assigned_date) VALUES (?,?,?)",
-                    (pid,test_id,now_colombo().isoformat(timespec="seconds")))
+        now_iso = now_colombo().isoformat(timespec="seconds")
+        cur.execute("INSERT INTO patient_assigned_tests (patient_id,test_id,assigned_date) VALUES (?,?,?)", (pid, test_id, now_iso))
         _ensure_management_audit(cur)
         cur.execute("INSERT INTO patient_test_management_audit (patient_id,action,test_id,test_name,reason,snapshot_json,performed_by,performed_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (pid,"ADD_TEST",test_id,test["test_name"],reason,"{}",_billing_user(request),now_colombo().isoformat(timespec="seconds")))
+                    (pid, "ADD_TEST", test_id, test["test_name"], reason, _json.dumps({"price": _money(test["price"])}), _billing_user(request), now_iso))
         conn.commit()
-        bill = _bill_load(cur,pid); bill["can_cancel"] = _billing_can_cancel(request)
+        bill = _mgmt_bill(cur, pid); bill["can_cancel"] = _billing_can_cancel(request)
+        bill["changed"] = {"action": "add", "test": test["test_name"], "price": _money(test["price"])}
         return bill
     except Exception as e:
         conn.rollback()
@@ -13629,16 +13818,16 @@ async def api_management_remove_test(request: Request):
             conn.rollback(); return _json_err("Patient not found.", 404)
         if patient[0]:
             conn.rollback(); return _json_err("This registration is cancelled.")
-        cur.execute("SELECT pat.*,t.test_name FROM patient_assigned_tests pat JOIN tests t ON t.id=pat.test_id WHERE pat.id=? AND pat.patient_id=?", (row_id,pid))
+        cur.execute("SELECT pat.*,t.test_name,COALESCE(pat.price_override,t.price,0) AS eff_price FROM patient_assigned_tests pat JOIN tests t ON t.id=pat.test_id WHERE pat.id=? AND pat.patient_id=?", (row_id, pid))
         target = cur.fetchone()
         if not target:
             conn.rollback(); return _json_err("Assigned test not found.", 404)
         snap = dict(target)
-        locked = bool(snap.get("saved_at")) or bool(str(snap.get("result") or "").strip()) or bool(snap.get("verified")) or bool(snap.get("verified_at"))
-        if locked:
+        if row_id in _mgmt_lock_map(cur, pid):
             conn.rollback(); return _json_err("This test has a saved result or verification. It cannot be removed.")
         cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outsource_orders'")
-        if cur.fetchone():
+        has_out = bool(cur.fetchone())
+        if has_out:
             cur.execute("SELECT status FROM outsource_orders WHERE patient_id=? AND test_id=? LIMIT 1", (pid, snap.get("test_id")))
             out_order = cur.fetchone()
             if out_order and str(out_order[0] or '').strip().lower() in ("sent", "received"):
@@ -13646,12 +13835,17 @@ async def api_management_remove_test(request: Request):
         cur.execute("SELECT COUNT(*) FROM patient_assigned_tests WHERE patient_id=?", (pid,))
         if int(cur.fetchone()[0] or 0) <= 1:
             conn.rollback(); return _json_err("A registration must retain at least one test. Use Cancel Registration to cancel the full visit.")
+        now_iso = now_colombo().isoformat(timespec="seconds")
         _ensure_management_audit(cur)
         cur.execute("INSERT INTO patient_test_management_audit (patient_id,action,test_id,test_name,reason,snapshot_json,performed_by,performed_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (pid,"REMOVE_TEST",snap.get("test_id"),snap.get("test_name"),reason,_json.dumps(snap,default=str,ensure_ascii=False),_billing_user(request),now_colombo().isoformat(timespec="seconds")))
-        cur.execute("DELETE FROM patient_assigned_tests WHERE id=? AND patient_id=?", (row_id,pid))
+                    (pid, "REMOVE_TEST", snap.get("test_id"), snap.get("test_name"), reason, _json.dumps(snap, default=str, ensure_ascii=False), _billing_user(request), now_iso))
+        cur.execute("DELETE FROM patient_assigned_tests WHERE id=? AND patient_id=?", (row_id, pid))
+        if has_out:
+            # An un-sent out-lab draft for this test would otherwise be left behind.
+            cur.execute("DELETE FROM outsource_orders WHERE patient_id=? AND test_id=?", (pid, snap.get("test_id")))
         conn.commit()
-        bill = _bill_load(cur,pid); bill["can_cancel"] = _billing_can_cancel(request)
+        bill = _mgmt_bill(cur, pid); bill["can_cancel"] = _billing_can_cancel(request)
+        bill["changed"] = {"action": "remove", "test": snap.get("test_name"), "price": _money(snap.get("eff_price"))}
         return bill
     except Exception as e:
         conn.rollback()
