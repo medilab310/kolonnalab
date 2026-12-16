@@ -6633,6 +6633,8 @@ def patients_dashboard(
     tab: str = Query("active"),
     msg: Optional[str] = Query(None),
     test_id: Optional[str] = Query(None),
+    center: Optional[str] = Query(None),
+    doctor: Optional[str] = Query(None),
 ):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -6667,9 +6669,27 @@ def patients_dashboard(
     if not all_mode:
         where_sql += " AND DATE(created_at) = ?"
         where_params.append(today_str)
-    elif test_filter is not None:
+    if all_mode and test_filter is not None:
         where_sql += " AND id IN (SELECT patient_id FROM patient_assigned_tests WHERE test_id = ?)"
         where_params.append(test_filter)
+
+    center = (center or "").strip() if all_mode else ""
+    doctor = (doctor or "").strip() if all_mode else ""
+    cursor.execute("PRAGMA table_info(patients)")
+    _pcols = [r[1] for r in cursor.fetchall()]
+    _center_expr = "COALESCE(center, collecting_center)" if "center" in _pcols else "collecting_center"
+    if center:
+        where_sql += f" AND {_center_expr} = ?"
+        where_params.append(center)
+    if doctor:
+        # patients.doctor stores the doctor CODE (older rows may hold the name)
+        _dn = ""
+        cursor.execute("SELECT name FROM doctors WHERE code = ?", (doctor,))
+        _dr = cursor.fetchone()
+        if _dr:
+            _dn = str(_dr[0] or "")
+        where_sql += " AND (doctor = ? OR (? != '' AND LOWER(TRIM(doctor)) = LOWER(TRIM(?))))"
+        where_params.extend([doctor, _dn, _dn])
 
     if search and search.strip():
         search_term = f"%{_norm_scan(search)}%"
@@ -6818,6 +6838,8 @@ def patients_dashboard(
         """
 
     test_options_html = ""
+    center_options_html = ""
+    doctor_options_html = ""
     if all_mode:
         try:
             cursor.execute(f"SELECT id, test_name, {test_code_col} FROM tests ORDER BY test_name")
@@ -6828,6 +6850,21 @@ def patients_dashboard(
                 test_options_html += f'<option value="{_tid}"{_sel}>{html.escape(_label)}</option>'
         except Exception:
             test_options_html = ""
+        try:
+            cursor.execute(f"SELECT DISTINCT {_center_expr} FROM patients WHERE {_center_expr} IS NOT NULL AND TRIM({_center_expr}) != '' ORDER BY 1")
+            for _c in cursor.fetchall():
+                _cn = str(_c[0])
+                center_options_html += f'<option value="{html.escape(_cn, quote=True)}"{" selected" if _cn == center else ""}>{html.escape(_cn)}</option>'
+        except Exception:
+            center_options_html = ""
+        try:
+            cursor.execute("SELECT code, name FROM doctors ORDER BY name")
+            for _d in cursor.fetchall():
+                _dc = str(_d[0] or "")
+                if _dc:
+                    doctor_options_html += f'<option value="{html.escape(_dc, quote=True)}"{" selected" if _dc == doctor else ""}>{html.escape(str(_d[1] or ""))} ({html.escape(_dc)})</option>'
+        except Exception:
+            doctor_options_html = ""
 
     conn.close()
 
@@ -6845,6 +6882,10 @@ def patients_dashboard(
             qs.append(f"end_date={quote(end_date)}")
         if all_mode and test_filter is not None:
             qs.append(f"test_id={test_filter}")
+        if all_mode and center:
+            qs.append(f"center={quote(center)}")
+        if all_mode and doctor:
+            qs.append(f"doctor={quote(doctor)}")
         return "/patients-dashboard?" + "&".join(qs)
 
     prev_disabled = "pointer-events:none; opacity:0.4;" if page <= 1 else ""
@@ -6873,6 +6914,12 @@ def patients_dashboard(
             '<div class="pd-field"><label for="pdTest">Test</label>'
             '<select id="pdTest" name="test_id" class="pd-select"><option value="">-- All Tests --</option>'
             + test_options_html + '</select></div>'
+            '<div class="pd-field"><label for="pdCenter">Center</label>'
+            '<select id="pdCenter" name="center" class="pd-select"><option value="">-- All Centers --</option>'
+            + center_options_html + '</select></div>'
+            '<div class="pd-field"><label for="pdDoctor">Doctor</label>'
+            '<select id="pdDoctor" name="doctor" class="pd-select"><option value="">-- All Doctors --</option>'
+            + doctor_options_html + '</select></div>'
             '<div class="pd-field"><label for="pdStart">Start Date</label>'
             '<input id="pdStart" type="date" name="start_date" value="' + html.escape(start_date or "", quote=True) + '"></div>'
             '<div class="pd-field"><label for="pdEnd">End Date</label>'
@@ -18636,11 +18683,6 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _side_mm = 15.0
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
-    # Snap the width to a whole number of pixels per bar (at least 2px) so every
-    # bar prints with the same crisp thickness instead of a fractional, blurry one.
-    _bc_mods = _code128b_module_count(barcode_payload) or _code128b_module_count(ref_no)
-    if _bc_mods and max(2, round(_bc_w / _bc_mods)) * _bc_mods <= 600:
-        _bc_w = max(2, round(_bc_w / _bc_mods)) * _bc_mods
 
     if show_letterhead_bg:
         screen_bg_css = (
