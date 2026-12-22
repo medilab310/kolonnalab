@@ -13208,7 +13208,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                     <div style="font-size:15px; font-weight:700; color:#0f172a; margin:-10px 0 16px 0;">{p_title} {p_name}</div>
                     <form action="/update-patient-details" method="post">
                         <input type="hidden" name="patient_id" value="{p_id}">
-                        <div class="row-2">
+                        <div class="row-2" style="grid-template-columns:90px minmax(0,1fr);">
                             <div class="form-group">
                                 <label>Title</label>
                                 <select name="title">
